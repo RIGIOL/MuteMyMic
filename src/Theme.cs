@@ -48,17 +48,25 @@ namespace MuteMyMic
             return L.Current == "zh" || L.Current == "ja" || L.Current == "ko";
         }
 
-        /// <summary>Monospaced face for labels; CJK texts use the UI font, which has the glyphs.</summary>
+        // One typeface everywhere, like the reference: Cascadia Mono in three weights
+        // (Consolas on Windows without it). CJK texts use the UI font, which has the glyphs.
+
+        /// <summary>Labels and values; Bold gives the semibold weight used for section titles.</summary>
         public static Font Mono(float size, FontStyle style = FontStyle.Regular)
         {
-            string family = IsCjk() ? Pick("Segoe UI") : Pick("Cascadia Mono", "Consolas");
-            return new Font(family, size, style);
+            if (IsCjk()) return new Font(Pick("Segoe UI"), size, style);
+            if (style == FontStyle.Bold)
+            {
+                if (Pick("Cascadia Mono SemiBold") == "Cascadia Mono SemiBold") return new Font("Cascadia Mono SemiBold", size);
+            }
+            return new Font(Pick("Cascadia Mono", "Consolas"), size, style);
         }
 
-        /// <summary>Thin display face for the title and the microphone state.</summary>
+        /// <summary>Same face, light weight, for the title and the microphone state.</summary>
         public static Font Display(float size)
         {
-            return new Font(Pick("Segoe UI Variable Display Light", "Segoe UI Light", "Segoe UI"), size);
+            if (IsCjk()) return new Font(Pick("Segoe UI Light", "Segoe UI"), size);
+            return new Font(Pick("Cascadia Mono Light", "Cascadia Mono", "Consolas"), size);
         }
 
         public static GraphicsPath Round(RectangleF r, float radius)

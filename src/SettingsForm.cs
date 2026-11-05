@@ -94,8 +94,8 @@ namespace MuteMyMic
 
         void MakeFonts()
         {
-            fTitle = F(Theme.Display(25f));
-            fState = F(Theme.Display(16f));
+            fTitle = F(Theme.Display(24f));
+            fState = F(Theme.Display(15f));
             fBody = F(Theme.Mono(9f));
             fSmall = F(Theme.Mono(8f));
             fCaption = F(Theme.Mono(7.5f));

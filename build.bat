@@ -15,7 +15,7 @@ if not exist bin mkdir bin
 
 if not exist assets\app.ico (
   if not exist assets mkdir assets
-  "%CSC%" /nologo /codepage:65001 /target:exe /out:bin\MakeIcon.exe /r:System.Drawing.dll tools\MakeIcon.cs src\IconPainter.cs || exit /b 1
+  "%CSC%" /nologo /codepage:65001 /target:exe /out:bin\MakeIcon.exe /r:System.Drawing.dll /r:System.Windows.Forms.dll tools\MakeIcon.cs src\IconPainter.cs src\Theme.cs src\Lang.cs || exit /b 1
   bin\MakeIcon.exe assets\app.ico || exit /b 1
   del bin\MakeIcon.exe
 )

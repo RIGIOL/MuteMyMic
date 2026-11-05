@@ -29,6 +29,30 @@ namespace MuteMyMic
             return bmp;
         }
 
+        /// <summary>On-screen indicator: sage disc with an ink outline, crossed-out line mic and a soft shadow.</summary>
+        public static Bitmap DrawOverlay(int size)
+        {
+            var bmp = NewBitmap(size);
+            using (var g = NewGraphics(bmp))
+            {
+                float pad = size * 0.08f, d = size - 2 * pad;
+                // Shadow: a few stacked translucent discs, offset down, so the icon lifts off any background.
+                for (int i = 4; i >= 1; i--)
+                {
+                    float grow = d * 0.025f * i;
+                    using (var b = new SolidBrush(Color.FromArgb(18, 0, 0, 0)))
+                        g.FillEllipse(b, pad - grow, pad - grow + d * 0.04f, d + 2 * grow, d + 2 * grow);
+                }
+                var disc = new RectangleF(pad, pad, d, d);
+                float stroke = Math.Max(1.2f, size / 40f);
+                using (var b = new SolidBrush(Theme.Bg)) g.FillEllipse(b, disc);
+                using (var pen = new Pen(Theme.Ink, stroke)) g.DrawEllipse(pen, disc);
+                float ic = d * 0.5f;
+                Theme.DrawMic(g, new RectangleF(pad + (d - ic) / 2, pad + (d - ic) / 2, ic, ic), Theme.Ink, true, Math.Max(1.4f, size / 30f));
+            }
+            return bmp;
+        }
+
         /// <summary>Bare mic that fills the whole square, like other tray icons.</summary>
         public static Bitmap DrawTray(int size, Color color, bool muted)
         {

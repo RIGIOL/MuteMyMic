@@ -68,7 +68,7 @@ namespace MuteMyMic
 
             Bounds = new Rectangle(x, y, size, size);
             if (!Visible) Show();
-            using (var bmp = IconPainter.DrawBadge(size, true)) SetBitmap(bmp, x, y);
+            using (var bmp = IconPainter.DrawOverlay(size)) SetBitmap(bmp, x, y);
             BringToTop();
         }
 

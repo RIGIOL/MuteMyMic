@@ -34,7 +34,7 @@ namespace MuteMyMic
             Icon = IconPainter.ToIcon(IconPainter.DrawBadge(32, true));
 
             // Fixed fonts: the language list is shown in every script, so no CJK switch here.
-            fTitle = Keep(Theme.Display(19f));
+            fTitle = Keep(Theme.Display(17f));
             fBody = Keep(Theme.Mono(9f));
             fSmall = Keep(Theme.Mono(8f));
             width = Theme.Px(340);
