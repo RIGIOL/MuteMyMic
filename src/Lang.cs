@@ -152,7 +152,20 @@ namespace MuteMyMic
                 "Mute my Mic が起動しました。{0} でマイクのミュートを切り替えます。",
                 "Mute my Mic이 실행 중입니다. {0}을(를) 눌러 마이크를 끄거나 켜세요.");
 
-            A("set.title", "Settings", "Настройки", "Налаштування", "Einstellungen", "Paramètres", "Configuración",
+            A("st.muted", "Microphone off", "Микрофон выключен", "Мікрофон вимкнено", "Mikrofon aus",
+                "Micro coupé", "Micrófono apagado", "Microfone desligado", "Microfono spento", "Mikrofon wyłączony",
+                "Mikrofon kapalı", "麦克风已关闭", "マイク オフ", "마이크 꺼짐");
+            A("st.live", "Microphone on", "Микрофон включён", "Мікрофон увімкнено", "Mikrofon an",
+                "Micro actif", "Micrófono encendido", "Microfone ligado", "Microfono acceso", "Mikrofon włączony",
+                "Mikrofon açık", "麦克风已开启", "マイク オン", "마이크 켜짐");
+            A("st.hint", "Click here to mute or unmute", "Нажмите сюда, чтобы выключить или включить",
+                "Натисніть сюди, щоб вимкнути або увімкнути", "Hier klicken zum Stummschalten oder Einschalten",
+                "Cliquez ici pour couper ou rétablir", "Haga clic aquí para silenciar o activar",
+                "Clique aqui para silenciar ou ativar", "Fai clic qui per disattivare o attivare",
+                "Kliknij tutaj, aby wyłączyć lub włączyć", "Kapatmak veya açmak için buraya tıklayın",
+                "点击此处关闭或开启", "ここをクリックしてオフ/オンを切り替え", "여기를 클릭해 끄거나 켜기");
+
+            A("set.title","Settings", "Настройки", "Налаштування", "Einstellungen", "Paramètres", "Configuración",
                 "Configurações", "Impostazioni", "Ustawienia", "Ayarlar", "设置", "設定", "설정");
             A("set.language", "Language:", "Язык:", "Мова:", "Sprache:", "Langue :", "Idioma:", "Idioma:",
                 "Lingua:", "Język:", "Dil:", "语言：", "言語:", "언어:");

@@ -184,6 +184,8 @@ namespace MuteMyMic
 
             toggleItem.Text = L.Get(muted ? "menu.unmute" : "menu.mute");
 
+            if (settingsForm != null) settingsForm.SetMuted(muted);
+
             // While the settings window is open it drives a live preview instead.
             if (settingsForm == null) ShowOverlayFor(settings, muted);
         }
@@ -256,7 +258,8 @@ namespace MuteMyMic
             List<MicInfo> mics = audio.ListMics(2000);
             // Release the hotkeys so they can be pressed into the settings boxes.
             hotkeys.UnregisterAll();
-            settingsForm = new SettingsForm(settings, mics);
+            settingsForm = new SettingsForm(settings, mics, muted);
+            settingsForm.ToggleRequested += () => Do(MicAction.Toggle);
             settingsForm.PreviewChanged += s =>
             {
                 ShowOverlayFor(s, true);

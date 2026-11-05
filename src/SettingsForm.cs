@@ -5,6 +5,8 @@ using System.Windows.Forms;
 
 namespace MuteMyMic
 {
+    // Settings window: state line on top, "Hotkeys" and "On-screen icon" cards, then the options
+    // and microphones as rows with switches. All controls are owner-drawn (Widgets.cs).
     class SettingsForm : Form
     {
         // Filled in when the user confirms (OK, or "Yes" to "Save the changes?")
@@ -14,6 +16,9 @@ namespace MuteMyMic
         /// <summary>Raised while the user changes overlay options, so the app can show a live preview.</summary>
         public event Action<Settings> PreviewChanged;
 
+        /// <summary>The user clicked the state line: mute or unmute right now.</summary>
+        public event Action ToggleRequested;
+
         static readonly int[] Sizes = { 40, 64, 96 };
 
         readonly Settings working;
@@ -22,23 +27,28 @@ namespace MuteMyMic
         readonly List<MicInfo> mics;
         readonly List<string> absentExcluded = new List<string>(); // unticked mics that aren't plugged in now
         bool autostart;
+        bool muted;
         bool closingViaButton;
-        bool suppressPreview;
-        float k = 1f;
-        Font ownFont;
-        Font boldFont;   // one shared font for all section titles (a new Font per label leaked GDI objects)
+        bool built;
 
-        readonly List<HotkeyBox> hotkeyBoxes = new List<HotkeyBox>();
-        CheckedListBox micList;
-        ComboBox monitorBox, cornerBox;
-        List<string> screenNames;
+        readonly List<Font> fonts = new List<Font>();
+        Font fTitle, fState, fBody, fSmall, fCaption, fHead, fValue;
+
+        Panel page;
+        ToolTip tips;
+        StatusPill status;
+        ScreenPicker picker;
+        TextLabel cornerLabel;
+        readonly List<HotkeyField> hotkeyFields = new List<HotkeyField>();
+        readonly List<Pill> micSwitches = new List<Pill>();
 
         // mics: from AudioService (read on the audio thread, so a hung driver can't freeze this window)
-        public SettingsForm(Settings current, List<MicInfo> mics)
+        public SettingsForm(Settings current, List<MicInfo> mics, bool muted)
         {
             working = current.Clone();
             originalLanguage = L.Current;
             autostart = Autostart.IsEnabled();
+            this.muted = muted;
 
             this.mics = mics ?? new List<MicInfo>();
             foreach (var id in working.ExcludedMics)
@@ -49,296 +59,341 @@ namespace MuteMyMic
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = new Padding(12);
-            Font = ownFont = SystemFonts.MessageBoxFont; // a new Font object every call: ours to dispose
-            using (var g = CreateGraphics()) k = g.DpiX / 96f;
+            BackColor = Theme.Bg;
+            AutoScroll = true;
+            using (var g = CreateGraphics()) Theme.K = g.DpiX / 96f;
             Icon = IconPainter.ToIcon(IconPainter.DrawBadge(32, true));
-            boldFont = new Font(Font, FontStyle.Bold);
 
             BuildUi();
         }
 
-        int Px(int logical)
+        static int Px(float logical)
         {
-            return (int)Math.Round(logical * k);
+            return Theme.Px(logical);
+        }
+
+        /// <summary>The app reports the current microphone state.</summary>
+        public void SetMuted(bool value)
+        {
+            muted = value;
+            if (status != null)
+            {
+                status.Muted = value;
+                status.StateText = L.Get(value ? "st.muted" : "st.live");
+                status.Invalidate();
+            }
         }
 
         // ---------------------------------------------------------------- UI
 
+        Font F(Font f)
+        {
+            fonts.Add(f);
+            return f;
+        }
+
+        void MakeFonts()
+        {
+            fTitle = F(Theme.Display(25f));
+            fState = F(Theme.Display(16f));
+            fBody = F(Theme.Mono(9f));
+            fSmall = F(Theme.Mono(8f));
+            fCaption = F(Theme.Mono(7.5f));
+            fHead = F(Theme.Mono(8f, FontStyle.Bold));
+            fValue = F(Theme.Mono(10.5f));
+        }
+
+        static string Caption(string label)
+        {
+            return label.TrimEnd(':', '：', ' ');
+        }
+
+        static string Upper(string s)
+        {
+            return s.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+        }
+
         void BuildUi()
         {
             SuspendLayout();
+            AutoScrollPosition = Point.Empty;
+            var oldFonts = new List<Font>(fonts);
+            fonts.Clear();
             var old = new List<Control>();
             foreach (Control c in Controls) old.Add(c);
             Controls.Clear();
             foreach (var c in old) c.Dispose();
-            hotkeyBoxes.Clear();
-            micList = null;
+            foreach (var f in oldFonts) f.Dispose();
+            hotkeyFields.Clear();
+            if (tips != null) tips.Dispose();
+            tips = new ToolTip();
+            micSwitches.Clear();
+
+            MakeFonts();
             Text = "Mute my Mic — " + L.Get("set.title");
-            int width = Px(480);
 
-            var root = new FlowLayoutPanel
+            int pad = Px(22), width = Px(500), inner = width - 2 * pad;
+            page = new Panel { BackColor = Theme.Bg, Location = Point.Empty };
+            int y = Px(14);
+
+            // Title + language
+            var title = new TextLabel("Mute my Mic", fTitle, Theme.Ink, inner - Px(150));
+            title.Location = new Point(pad - Px(2), y);
+            var lang = new PillButton(L.NativeNames[Math.Max(0, L.IndexOf(working.Language == "" ? L.Current : working.Language))] + "  ▾", false, fSmall);
+            lang.Height = Px(30);
+            lang.Location = new Point(width - pad - lang.Width, y + (title.Height - lang.Height) / 2);
+            lang.AccessibleName = Caption(L.Get("set.language"));
+            lang.Click += (s, e) => ShowLanguageMenu(lang);
+            page.Controls.Add(title);
+            page.Controls.Add(lang);
+            y += title.Height + Px(10);
+
+            // State line
+            status = new StatusPill
             {
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill,
+                StateFont = fState,
+                HintFont = fSmall,
+                RingFont = fSmall,
+                StateText = L.Get(muted ? "st.muted" : "st.live"),
+                HintText = L.Get("st.hint"),
+                Muted = muted,
+                Bounds = new Rectangle(pad, y, inner, Px(70)),
             };
+            status.AccessibleName = L.Get("st.hint");
+            status.ToggleRequested += () => { if (ToggleRequested != null) ToggleRequested(); };
+            page.Controls.Add(status);
+            y += status.Height + Px(12);
 
-            // Language
-            var langTable = NewTable(2, width);
-            var langBox = Combo();
-            langBox.Items.AddRange(L.NativeNames);
-            langBox.SelectedIndex = Math.Max(0, L.IndexOf(working.Language == "" ? L.Current : working.Language));
-            langBox.SelectedIndexChanged += (s, e) =>
-            {
-                SyncMics();
-                working.Language = L.Codes[langBox.SelectedIndex];
-                L.Set(working.Language);
-                BeginInvoke(new Action(BuildUi)); // rebuild in the new language
-            };
-            AddRow(langTable, L.Get("set.language"), langBox, null);
-            root.Controls.Add(langTable);
+            // Cards
+            int gap = Px(12), cw = (inner - gap) / 2;
+            var hk = new Card();
+            var ov = new Card();
+            int hkH = BuildHotkeyCard(hk, cw), ovH = BuildOverlayCard(ov, cw);
+            int ch = Math.Max(hkH, ovH);
+            hk.Bounds = new Rectangle(pad, y, cw, ch);
+            ov.Bounds = new Rectangle(pad + cw + gap, y, inner - cw - gap, ch);
+            page.Controls.Add(hk);
+            page.Controls.Add(ov);
+            y += ch + Px(18);
 
-            // Hotkeys
-            root.Controls.Add(Section(L.Get("set.grp_hotkeys")));
-            var hk = NewTable(3, width);
-            AddHotkeyRow(hk, L.Get("set.hk_toggle"), MicAction.Toggle);
-            AddHotkeyRow(hk, L.Get("set.hk_mute"), MicAction.Mute);
-            AddHotkeyRow(hk, L.Get("set.hk_unmute"), MicAction.Unmute);
-            var hint = Hint(L.Get("set.hotkey_hint"), width - Px(150));
-            hk.Controls.Add(hint, 1, hk.RowCount);
-            hk.SetColumnSpan(hint, 2);
-            hk.RowCount++;
-            root.Controls.Add(hk);
+            // Options
+            y = SectionHead(L.Get("set.grp_other"), y, pad, inner);
+            var rows = new List<OptionRow>();
 
-            // Sound
-            var soundTable = NewTable(2, width);
-            var volume = new TrackBar
-            {
-                Minimum = 0,
-                Maximum = 100,
-                TickFrequency = 10,
-                SmallChange = 5,
-                LargeChange = 10,
-                Value = working.SoundVolume,
-                AutoSize = false,
-                Height = Px(30),
-                Dock = DockStyle.Fill,
-                Enabled = working.PlaySounds,
-            };
-            volume.ValueChanged += (s, e) => working.SoundVolume = volume.Value;
-            volume.MouseUp += (s, e) => Sounds.Play(true, volume.Value);   // let the user hear the level
-            volume.KeyUp += (s, e) => Sounds.Play(true, volume.Value);
-            var soundCheck = Check(L.Get("set.sound"), working.PlaySounds, width, v => { working.PlaySounds = v; volume.Enabled = v; });
-            soundTable.Controls.Add(soundCheck, 0, 0);
-            soundTable.SetColumnSpan(soundCheck, 2);
-            soundTable.RowCount = 1;
-            AddRow(soundTable, L.Get("set.volume"), volume, null);
-            root.Controls.Add(soundTable);
+            var volume = new LevelSlider(working.SoundVolume, fSmall) { Enabled = working.PlaySounds };
+            volume.AccessibleName = Caption(L.Get("set.volume"));
+            volume.Changed += v => working.SoundVolume = v;
+            volume.Released += () => Sounds.Play(true, volume.Value);   // let the user hear the level
+            var sound = new OptionRow(L.Get("set.sound"), working.PlaySounds, fBody) { Extra = volume };
+            sound.Switch.Changed += v => { working.PlaySounds = v; volume.Enabled = v; };
+            rows.Add(sound);
 
-            // On-screen icon
-            root.Controls.Add(Section(L.Get("set.grp_overlay")));
-            var ot = NewTable(2, width);
-            var showCheck = Check(L.Get("set.show_overlay"), working.ShowOverlay, width, v => { working.ShowOverlay = v; RaisePreview(); });
-            ot.Controls.Add(showCheck, 0, ot.RowCount);
-            ot.SetColumnSpan(showCheck, 2);
-            ot.RowCount++;
-
-            var screens = Screen.AllScreens;
-            screenNames = new List<string> { "" };
-            monitorBox = Combo();
-            monitorBox.Items.Add(L.Get("set.monitor_primary"));
-            for (int i = 0; i < screens.Length; i++)
-            {
-                screenNames.Add(screens[i].DeviceName);
-                monitorBox.Items.Add(L.F("set.monitor_n", i + 1, screens[i].Bounds.Width, screens[i].Bounds.Height));
-            }
-            monitorBox.SelectedIndex = Math.Max(0, screenNames.IndexOf(working.OverlayScreen));
-            monitorBox.SelectedIndexChanged += (s, e) =>
-            {
-                if (suppressPreview) return;
-                working.OverlayScreen = screenNames[monitorBox.SelectedIndex];
-                RaisePreview();
-            };
-            AddRow(ot, L.Get("set.monitor"), monitorBox, null);
-
-            cornerBox = Combo();
-            cornerBox.Items.AddRange(new object[] { L.Get("corner.tl"), L.Get("corner.tr"), L.Get("corner.bl"), L.Get("corner.br") });
-            if (working.Corner == Corner.Custom) cornerBox.Items.Add(L.Get("corner.custom"));
-            cornerBox.SelectedIndex = (int)working.Corner;
-            cornerBox.SelectedIndexChanged += (s, e) =>
-            {
-                if (suppressPreview) return;
-                working.Corner = (Corner)cornerBox.SelectedIndex;
-                RaisePreview();
-            };
-            AddRow(ot, L.Get("set.corner"), cornerBox, null);
-
-            var sizeBox = Combo();
-            sizeBox.Items.AddRange(new object[] { L.Get("size.s"), L.Get("size.m"), L.Get("size.l") });
-            int sizeIndex = Array.IndexOf(Sizes, working.OverlaySize);
-            sizeBox.SelectedIndex = sizeIndex >= 0 ? sizeIndex : 1;
-            sizeBox.SelectedIndexChanged += (s, e) => { working.OverlaySize = Sizes[sizeBox.SelectedIndex]; RaisePreview(); };
-            AddRow(ot, L.Get("set.size"), sizeBox, null);
-            var dragHint = Hint(L.Get("set.drag_hint"), width);
-            ot.Controls.Add(dragHint, 0, ot.RowCount);
-            ot.SetColumnSpan(dragHint, 2);
-            ot.RowCount++;
-            root.Controls.Add(ot);
+            var lockRow = new OptionRow(L.Get("set.lock"), working.MuteOnLock, fBody);
+            lockRow.Switch.Changed += v => working.MuteOnLock = v;
+            rows.Add(lockRow);
+            var mutedStart = new OptionRow(L.Get("set.start_muted"), working.StartMuted, fBody);
+            mutedStart.Switch.Changed += v => working.StartMuted = v;
+            rows.Add(mutedStart);
+            var auto = new OptionRow(L.Get("set.autostart"), autostart, fBody);
+            auto.Switch.Changed += v => autostart = v;
+            rows.Add(auto);
+            y = PlaceRows(rows, y, pad, inner);
+            y += Px(18);
 
             // Microphones
-            root.Controls.Add(Section(L.Get("set.grp_mics")));
+            y = SectionHead(L.Get("set.grp_mics"), y, pad, inner);
             if (mics.Count == 0)
             {
-                root.Controls.Add(Hint(L.Get("err.no_mics"), width));
+                var none = new TextLabel(L.Get("err.no_mics"), fSmall, Theme.Dim, inner) { Location = new Point(pad, y) };
+                page.Controls.Add(none);
+                y += none.Height;
             }
             else
             {
-                micList = new CheckedListBox
+                var micRows = new List<OptionRow>();
+                foreach (var m in mics)
                 {
-                    CheckOnClick = true,
-                    IntegralHeight = false,
-                    Width = width - Px(6),
-                    Margin = new Padding(3, Px(2), 3, Px(2)),
-                    BorderStyle = BorderStyle.FixedSingle,
-                };
-                foreach (var m in mics) micList.Items.Add(m.Name, !working.ExcludedMics.Contains(m.Id));
-                int rows = Math.Min(Math.Max(mics.Count, 2), 5);
-                micList.Height = micList.ItemHeight * rows + micList.ItemHeight / 2 + Px(4);
-                root.Controls.Add(micList);
-                root.Controls.Add(Hint(L.Get("set.mics_hint"), width));
+                    var row = new OptionRow(m.Name, !working.ExcludedMics.Contains(m.Id), fBody);
+                    row.Switch.Changed += v => UpdateCount();
+                    micSwitches.Add(row.Switch);
+                    micRows.Add(row);
+                }
+                y = PlaceRows(micRows, y, pad, inner);
+                var hint = new TextLabel(L.Get("set.mics_hint"), fCaption, Theme.Dim, inner) { Location = new Point(pad, y + Px(6)) };
+                page.Controls.Add(hint);
+                y = hint.Bottom;
             }
-
-            // Other options
-            root.Controls.Add(Section(L.Get("set.grp_other")));
-            root.Controls.Add(Check(L.Get("set.lock"), working.MuteOnLock, width, v => working.MuteOnLock = v));
-            root.Controls.Add(Check(L.Get("set.start_muted"), working.StartMuted, width, v => working.StartMuted = v));
-            root.Controls.Add(Check(L.Get("set.autostart"), autostart, width, v => autostart = v));
+            UpdateCount();
+            y += Px(20);
 
             // Version + buttons
-            var bottom = new TableLayoutPanel
-            {
-                ColumnCount = 2,
-                AutoSize = true,
-                Width = width,
-                MinimumSize = new Size(width, 0),
-                Margin = new Padding(0, Px(10), 0, 0),
-            };
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            var version = new Label
-            {
-                Text = L.F("set.version", AppInfo.Version),
-                AutoSize = true,
-                ForeColor = SystemColors.GrayText,
-                Anchor = AnchorStyles.Left,
-            };
-            var ok = new Button { Text = "OK", Width = Px(90), Height = Px(28) };
-            var cancel = new Button { Text = L.Get("btn.cancel"), DialogResult = DialogResult.Cancel, Width = Px(90), Height = Px(28) };
+            var cancel = new PillButton(Upper(L.Get("btn.cancel")), false, fSmall) { DialogResult = DialogResult.Cancel };
+            var ok = new PillButton("OK", true, fSmall);
             ok.Click += (s, e) => { Commit(); closingViaButton = true; DialogResult = DialogResult.OK; };
             cancel.Click += (s, e) => closingViaButton = true;
-            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
-            buttons.Controls.Add(cancel);
-            buttons.Controls.Add(ok);
-            bottom.Controls.Add(version, 0, 0);
-            bottom.Controls.Add(buttons, 1, 0);
-            root.Controls.Add(bottom);
+            ok.Location = new Point(width - pad - ok.Width, y);
+            cancel.Location = new Point(ok.Left - Px(8) - cancel.Width, y);
+            var version = new TextLabel(L.F("set.version", AppInfo.Version), fSmall, Theme.Dim, Math.Max(Px(60), cancel.Left - pad - Px(8)));
+            version.Location = new Point(pad, y + (ok.Height - version.Height) / 2);
+            page.Controls.Add(version);
+            page.Controls.Add(cancel);
+            page.Controls.Add(ok);
+            y += ok.Height + pad;
 
             AcceptButton = ok;
             CancelButton = cancel;
-            Controls.Add(root);
+            page.Size = new Size(width, y);
+            Controls.Add(page);
+            FitToScreen();
             ResumeLayout(true);
+            built = true;
         }
 
-        void AddHotkeyRow(TableLayoutPanel t, string label, MicAction action)
+        int SectionHead(string text, int y, int pad, int inner)
         {
-            var box = new HotkeyBox(working.HotkeyFor(action)) { Dock = DockStyle.Fill };
-            box.Accept = combo => AcceptHotkey(box, combo);
-            box.Changed += () =>
+            var head = new TextLabel(Upper(text), fHead, Theme.Ink, inner) { Location = new Point(pad, y) };
+            page.Controls.Add(head);
+            return head.Bottom + Px(4);
+        }
+
+        int PlaceRows(List<OptionRow> rows, int y, int pad, int inner)
+        {
+            for (int i = 0; i < rows.Count; i++)
             {
-                if (action == MicAction.Mute) working.HotkeyMute = box.Value;
-                else if (action == MicAction.Unmute) working.HotkeyUnmute = box.Value;
-                else working.Hotkey = box.Value;
-            };
-            hotkeyBoxes.Add(box);
-            var clear = new Button { Text = L.Get("set.clear"), AutoSize = true, Margin = new Padding(3, 2, 0, 2) };
-            clear.Click += (s, e) => box.SetValue(Keys.None);
-            AddRow(t, label, box, clear);
+                rows[i].Last = i == rows.Count - 1;
+                rows[i].Arrange(inner);
+                rows[i].Location = new Point(pad, y);
+                page.Controls.Add(rows[i]);
+                y += rows[i].Height;
+            }
+            return y;
         }
 
-        TableLayoutPanel NewTable(int columns, int width)
+        int BuildHotkeyCard(Card card, int cw)
         {
-            var t = new TableLayoutPanel
+            int x = Px(14), w = cw - 2 * x, y = Px(14);
+            var head = new TextLabel(Upper(L.Get("set.grp_hotkeys")), fHead, Theme.Ink, w) { Location = new Point(x, y) };
+            card.Controls.Add(head);
+            y = head.Bottom + Px(8);
+            foreach (var pair in new[]
             {
-                ColumnCount = columns,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Margin = new Padding(0, 0, 0, Px(4)),
-            };
-            int labelWidth = Px(150), extraWidth = columns == 3 ? Px(100) : 0;
-            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, labelWidth));
-            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width - labelWidth - extraWidth));
-            if (columns == 3) t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, extraWidth));
-            return t;
-        }
-
-        Label Section(string title)
-        {
-            return new Label
+                new KeyValuePair<MicAction, string>(MicAction.Toggle, "set.hk_toggle"),
+                new KeyValuePair<MicAction, string>(MicAction.Mute, "set.hk_mute"),
+                new KeyValuePair<MicAction, string>(MicAction.Unmute, "set.hk_unmute"),
+            })
             {
-                Text = title,
-                AutoSize = true,
-                Font = boldFont,
-                Margin = new Padding(0, Px(12), 0, Px(4)),
-            };
+                MicAction action = pair.Key;
+                var cap = new TextLabel(Upper(Caption(L.Get(pair.Value))), fCaption, Theme.Ink, w) { Location = new Point(x, y) };
+                card.Controls.Add(cap);
+                y = cap.Bottom + Px(3);
+                var field = new HotkeyField(working.HotkeyFor(action), fValue) { Location = new Point(x - Px(2), y), Width = w + Px(4) };
+                field.AccessibleName = Caption(L.Get(pair.Value));
+                field.Accept = combo => AcceptHotkey(field, combo);
+                tips.SetToolTip(field, Settings.HotkeyToString(field.Value));
+                field.Changed += () =>
+                {
+                    tips.SetToolTip(field, Settings.HotkeyToString(field.Value));
+                    if (action == MicAction.Mute) working.HotkeyMute = field.Value;
+                    else if (action == MicAction.Unmute) working.HotkeyUnmute = field.Value;
+                    else working.Hotkey = field.Value;
+                };
+                hotkeyFields.Add(field);
+                card.Controls.Add(field);
+                y = field.Bottom + Px(8);
+            }
+            var hint = new TextLabel(L.Get("set.hotkey_hint"), fCaption, Theme.Dim, w) { Location = new Point(x, y) };
+            card.Controls.Add(hint);
+            return hint.Bottom + Px(14);
         }
 
-        ComboBox Combo()
+        int BuildOverlayCard(Card card, int cw)
         {
-            return new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
-        }
+            int x = Px(14), w = cw - 2 * x, y = Px(10);
+            var show = new Pill(working.ShowOverlay);
+            show.AccessibleName = L.Get("set.show_overlay");
+            var head = new TextLabel(Upper(L.Get("set.grp_overlay")), fHead, Theme.Ink, w - show.Width - Px(6));
+            show.Location = new Point(cw - x - show.Width + Px(3), y);
+            head.Location = new Point(x, y + Math.Max(0, (show.Height - head.Height) / 2));
+            card.Controls.Add(head);
+            card.Controls.Add(show);
+            y = Math.Max(show.Bottom, head.Bottom) + Px(4);
 
-        Label Hint(string text, int width)
-        {
-            return new Label
+            var showText = new TextLabel(L.Get("set.show_overlay"), fCaption, Theme.Dim, w) { Location = new Point(x, y) };
+            card.Controls.Add(showText);
+            y = showText.Bottom + Px(8);
+
+            picker = new ScreenPicker(working, fCaption) { Bounds = new Rectangle(x, y, w, Px(74)) };
+            picker.AccessibleName = Caption(L.Get("set.corner"));
+            picker.Changed += () => { UpdateCornerLabel(); RaisePreview(); };
+            card.Controls.Add(picker);
+            y = picker.Bottom + Px(6);
+
+            cornerLabel = new TextLabel("", fCaption, Theme.Ink, w) { Location = new Point(x, y) };
+            UpdateCornerLabel();
+            card.Controls.Add(cornerLabel);
+            y = cornerLabel.Bottom + Px(8);
+
+            int sizeIndex = Array.IndexOf(Sizes, working.OverlaySize);
+            var size = new Segmented(new[] { L.Get("size.s"), L.Get("size.m"), L.Get("size.l") }, sizeIndex >= 0 ? sizeIndex : 1, fCaption)
             {
-                Text = text,
-                AutoSize = true,
-                MaximumSize = new Size(width, 0),
-                ForeColor = SystemColors.GrayText,
-                Margin = new Padding(3, 2, 3, Px(6)),
+                Bounds = new Rectangle(x, y, w, Px(28)),
             };
+            size.AccessibleName = Caption(L.Get("set.size"));
+            size.Changed += i => { working.OverlaySize = Sizes[i]; picker.Invalidate(); RaisePreview(); };
+            card.Controls.Add(size);
+            y = size.Bottom + Px(8);
+
+            show.Changed += v => { working.ShowOverlay = v; picker.Invalidate(); RaisePreview(); };
+
+            var drag = new TextLabel(L.Get("set.drag_hint"), fCaption, Theme.Dim, w) { Location = new Point(x, y) };
+            card.Controls.Add(drag);
+            return drag.Bottom + Px(14);
         }
 
-        CheckBox Check(string text, bool value, int width, Action<bool> onChange)
+        void UpdateCornerLabel()
         {
-            // Fixed width with word wrap, so long translations don't run off the window.
-            Size textSize = TextRenderer.MeasureText(text, Font, new Size(width - Px(26), 0), TextFormatFlags.WordBreak);
-            var c = new CheckBox
+            if (cornerLabel == null) return;
+            string corner = working.Corner == Corner.Custom ? L.Get("corner.custom")
+                          : L.Get(new[] { "corner.tl", "corner.tr", "corner.bl", "corner.br" }[(int)working.Corner]);
+            Screen[] all = Screen.AllScreens;
+            if (all.Length > 1)
             {
-                Text = text,
-                Checked = value,
-                AutoSize = false,
-                Size = new Size(width, Math.Max(textSize.Height + Px(6), Px(24))),
-                CheckAlign = ContentAlignment.TopLeft,
-                TextAlign = ContentAlignment.TopLeft,
-                Margin = new Padding(3, Px(2), 3, Px(2)),
-            };
-            c.CheckedChanged += (s, e) => onChange(c.Checked);
-            return c;
+                string name = OverlayForm.FindScreen(working.OverlayScreen).DeviceName;
+                int n = Array.FindIndex(all, sc => sc.DeviceName == name) + 1;
+                corner = Caption(L.Get("set.monitor")) + " " + n + " · " + corner;
+            }
+            cornerLabel.Text = corner;
+            cornerLabel.Invalidate();
         }
 
-        void AddRow(TableLayoutPanel t, string label, Control main, Control extra)
+        void UpdateCount()
         {
-            int row = t.RowCount;
-            t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, Px(6), Px(8), 3) }, 0, row);
-            t.Controls.Add(main, 1, row);
-            if (extra != null) t.Controls.Add(extra, 2, row);
-            t.RowCount++;
+            if (status == null) return;
+            int on = 0;
+            foreach (var p in micSwitches) if (p.Checked) on++;
+            status.SetCount(on, micSwitches.Count);
+        }
+
+        void ShowLanguageMenu(Control anchor)
+        {
+            var menu = new ContextMenuStrip { Font = fBody, ShowImageMargin = false, ShowCheckMargin = true };
+            string currentCode = working.Language == "" ? L.Current : working.Language;
+            for (int i = 0; i < L.Codes.Length; i++)
+            {
+                string code = L.Codes[i];
+                var item = new ToolStripMenuItem(L.NativeNames[i]) { Checked = code == currentCode };
+                item.Click += (s, e) =>
+                {
+                    if (code == currentCode) return;
+                    SyncMics();
+                    working.Language = code;
+                    L.Set(code);
+                    BeginInvoke(new Action(BuildUi)); // rebuild in the new language
+                };
+                menu.Items.Add(item);
+            }
+            menu.Closed += (s, e) => BeginInvoke(new Action(menu.Dispose));
+            menu.Show(anchor, new Point(0, anchor.Height));
         }
 
         // ---------------------------------------------------------------- overlay dragging
@@ -352,23 +407,18 @@ namespace MuteMyMic
             working.OverlayX = topLeft.X - screen.Bounds.X;
             working.OverlayY = topLeft.Y - screen.Bounds.Y;
             working.Corner = Corner.Custom;
-
-            suppressPreview = true;
-            int screenIndex = screenNames.IndexOf(working.OverlayScreen);
-            monitorBox.SelectedIndex = screenIndex >= 0 ? screenIndex : 0;
-            if (cornerBox.Items.Count <= (int)Corner.Custom) cornerBox.Items.Add(L.Get("corner.custom"));
-            cornerBox.SelectedIndex = (int)Corner.Custom;
-            suppressPreview = false;
+            if (picker != null) picker.Invalidate();
+            UpdateCornerLabel();
         }
 
         // ---------------------------------------------------------------- state
 
         void SyncMics()
         {
-            if (micList == null || micList.Items.Count != mics.Count) return;
+            if (micSwitches.Count != mics.Count) return;
             var excluded = new List<string>(absentExcluded);
             for (int i = 0; i < mics.Count; i++)
-                if (!micList.GetItemChecked(i)) excluded.Add(mics[i].Id);
+                if (!micSwitches[i].Checked) excluded.Add(mics[i].Id);
             working.ExcludedMics = excluded;
         }
 
@@ -391,10 +441,17 @@ namespace MuteMyMic
             base.Dispose(disposing);
             if (disposing)
             {
+                if (tips != null) tips.Dispose();
                 if (icon != null) icon.Dispose();
-                if (boldFont != null) boldFont.Dispose();
-                if (ownFont != null) ownFont.Dispose();
+                foreach (var f in fonts) f.Dispose();
+                fonts.Clear();
             }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.StyleWindow(this);
         }
 
         protected override void OnShown(EventArgs e)
@@ -404,36 +461,16 @@ namespace MuteMyMic
             Activate();
         }
 
-        protected override void OnLayout(LayoutEventArgs e)
-        {
-            base.OnLayout(e);
-            FitToScreen();
-        }
-
         // On small or heavily scaled screens the window would run past the bottom edge:
         // cap its height and let the content scroll instead.
         void FitToScreen()
         {
-            if (Controls.Count == 0) return;
-            Rectangle wa = Screen.FromControl(this).WorkingArea;
-            Control root = Controls[0];
-            int needed = root.PreferredSize.Height + Padding.Vertical + (Height - ClientSize.Height);
-            int max = MaxHeightForTests > 0 ? MaxHeightForTests : wa.Height - Px(20);
-            if (needed <= max)
-            {
-                if (!AutoSize) { AutoScroll = false; AutoSize = true; root.Dock = DockStyle.Fill; }
-                return;
-            }
-            root.Dock = DockStyle.None;
-            if (AutoSize)
-            {
-                AutoSize = false;
-                AutoScroll = true;
-                int width = root.PreferredSize.Width + Padding.Horizontal + (Width - ClientSize.Width)
-                            + SystemInformation.VerticalScrollBarWidth;
-                Size = new Size(width, max);
-                Location = new Point(Location.X, Math.Max(wa.Top, wa.Top + (wa.Height - max) / 2));
-            }
+            Rectangle wa = Screen.FromPoint(built ? Location : Cursor.Position).WorkingArea;
+            int max = MaxHeightForTests > 0 ? MaxHeightForTests : wa.Height - Px(40);
+            int h = Math.Min(page.Height, max);
+            int w = page.Width + (page.Height > max ? SystemInformation.VerticalScrollBarWidth : 0);
+            ClientSize = new Size(w, h);
+            if (built && Bottom > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
         }
 
         // Lets a test pretend the screen is small.
@@ -466,12 +503,12 @@ namespace MuteMyMic
 
         void RaisePreview()
         {
-            if (!suppressPreview && PreviewChanged != null) PreviewChanged(working);
+            if (PreviewChanged != null) PreviewChanged(working);
         }
 
         // ---------------------------------------------------------------- hotkey checks
 
-        bool AcceptHotkey(HotkeyBox box, Keys combo)
+        bool AcceptHotkey(HotkeyField field, Keys combo)
         {
             if (combo == Keys.None) return true;
             Keys key = combo & Keys.KeyCode;
@@ -485,9 +522,9 @@ namespace MuteMyMic
                 return false;
             }
 
-            foreach (var other in hotkeyBoxes)
+            foreach (var other in hotkeyFields)
             {
-                if (other != box && other.Value == combo)
+                if (other != field && other.Value == combo)
                 {
                     MessageBox.Show(this, L.F("warn.dup_key", Settings.HotkeyToString(combo)), "Mute my Mic",
                                     MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -500,95 +537,13 @@ namespace MuteMyMic
                              || key == Keys.PageUp || key == Keys.PageDown
                              || key == Keys.Up || key == Keys.Down || key == Keys.Left || key == Keys.Right
                              || Settings.IsMouseButton(key);
-            if (!hasModifier && hasOwnJob && combo != box.Value)
+            if (!hasModifier && hasOwnJob && combo != field.Value)
             {
                 var answer = MessageBox.Show(this, L.F("warn.steals_key", Settings.HotkeyToString(combo)), "Mute my Mic",
                                              MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (answer != DialogResult.Yes) return false;
             }
             return true;
-        }
-    }
-
-    // Read-only box that records a key combination or a mouse button (middle / side).
-    class HotkeyBox : TextBox
-    {
-        public Keys Value { get; private set; }
-
-        /// <summary>Asked before a new combination is taken; return false to reject it.</summary>
-        public Func<Keys, bool> Accept;
-
-        public event Action Changed;
-
-        public HotkeyBox(Keys value)
-        {
-            ReadOnly = true;
-            ShortcutsEnabled = false;
-            BackColor = SystemColors.Window;
-            Cursor = Cursors.Hand;
-            Value = value;
-            Text = Settings.HotkeyToString(value);
-        }
-
-        public void SetValue(Keys combo)
-        {
-            Value = combo;
-            Text = Settings.HotkeyToString(combo);
-            if (Changed != null) Changed();
-        }
-
-        protected override bool IsInputKey(Keys keyData)
-        {
-            return true; // every key, including arrows and Tab, is a candidate hotkey
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            e.SuppressKeyPress = true;
-            e.Handled = true;
-
-            Keys key = e.KeyCode;
-            bool modifierOnly = key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu
-                                || key == Keys.LWin || key == Keys.RWin;
-            if (modifierOnly)
-            {
-                // Show the modifiers pressed so far, e.g. "Ctrl + Alt + ..."
-                string partial = Settings.HotkeyToString(e.Modifiers | Keys.A);
-                Text = partial.Substring(0, partial.Length - 1) + "...";
-                return;
-            }
-            Try(e.Modifiers | key);
-        }
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            base.OnMouseDown(e);
-            Keys button = e.Button == MouseButtons.Middle ? Keys.MButton
-                        : e.Button == MouseButtons.XButton1 ? Keys.XButton1
-                        : e.Button == MouseButtons.XButton2 ? Keys.XButton2
-                        : Keys.None;
-            if (button == Keys.None) return; // left/right click just focus the box
-            Focus();
-            Try(Control.ModifierKeys | button);
-        }
-
-        protected override void OnEnter(EventArgs e)
-        {
-            base.OnEnter(e);
-            BackColor = Color.LightYellow;
-        }
-
-        protected override void OnLeave(EventArgs e)
-        {
-            base.OnLeave(e);
-            BackColor = SystemColors.Window;
-            Text = Settings.HotkeyToString(Value);
-        }
-
-        void Try(Keys combo)
-        {
-            if (Accept == null || Accept(combo)) SetValue(combo);
-            else Text = Settings.HotkeyToString(Value);
         }
     }
 }
