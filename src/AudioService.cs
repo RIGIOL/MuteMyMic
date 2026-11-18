@@ -240,9 +240,13 @@ namespace MuteMyMic
                 {
                     lastCheck = DateTime.UtcNow;
                 }
+                var watch = System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
                     work();
+                    // A slow driver delays every hotkey press queued behind it: leave a trace for diagnosis.
+                    if (watch.ElapsedMilliseconds > 1000)
+                        Log.Write("Slow audio work: " + work.Method.Name + " took " + watch.ElapsedMilliseconds + " ms");
                 }
                 catch (Exception ex)
                 {

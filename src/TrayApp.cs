@@ -17,7 +17,6 @@ namespace MuteMyMic
         readonly Timer topmostTimer;    // keeps the on-screen icon above other "always on top" windows
         readonly Timer watchdog;        // a user command got no answer from the audio thread in time
         readonly Timer wakeTimer;       // re-applies the mute state a few seconds after waking up
-        int wakePasses;
         ToolStripMenuItem toggleItem;
         Font menuBoldFont;
         Icon iconLive, iconMuted;
@@ -64,11 +63,12 @@ namespace MuteMyMic
                 Balloon(L.Get("err.audio_busy"), ToolTipIcon.Warning);
             };
 
-            // After sleep the audio drivers come back over several seconds: check right away and twice more.
-            wakeTimer = new Timer { Interval = 4000 };
+            // After sleep the audio drivers come back over several seconds: check right away and once more.
+            // Each check rebuilds the audio objects, which is slow on some drivers and delays hotkeys queued behind it.
+            wakeTimer = new Timer { Interval = 6000 };
             wakeTimer.Tick += (s, e) =>
             {
-                if (--wakePasses <= 0) wakeTimer.Stop();
+                wakeTimer.Stop();
                 if (!exiting) audio.Reassert();
             };
 
@@ -171,7 +171,8 @@ namespace MuteMyMic
                 // Only undo what the lock did; if the user muted by hand, leave it muted.
                 if (mutedByLock && muted) audio.Do(MicAction.Unmute, false);
                 mutedByLock = false;
-                AfterWake();
+                // Only a muted mic needs re-checking: that is the state a waking driver can silently undo.
+                if (muted) AfterWake();
             }
         }
 
@@ -183,7 +184,6 @@ namespace MuteMyMic
         void AfterWake()
         {
             audio.Reassert();
-            wakePasses = 2;
             wakeTimer.Stop();
             wakeTimer.Start();
         }
