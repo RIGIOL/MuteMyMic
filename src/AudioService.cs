@@ -159,6 +159,17 @@ namespace MuteMyMic
             });
         }
 
+        /// <summary>
+        /// After sleep or unlock: drop every cached audio object (drivers often rebuild the device on
+        /// wake, and the old object keeps reporting the old state), read everything fresh and push the
+        /// app's state to the hardware again. A mic that Windows still shows as muted is switched off and
+        /// on again, because some drivers come back from sleep live while Windows keeps "muted".
+        /// </summary>
+        public void Reassert()
+        {
+            Enqueue(ReassertNow);
+        }
+
         /// <summary>Microphone list for the settings window; waits at most timeoutMs.</summary>
         public List<MicInfo> ListMics(int timeoutMs)
         {
@@ -186,6 +197,28 @@ namespace MuteMyMic
 
         // ================================================================ worker thread
 
+        void ReassertNow()
+        {
+            ResetEndpoints();
+            Dictionary<string, bool> handled = ReadHandled();
+            if (muted)
+            {
+                foreach (var id in new List<string>(handled.Keys))
+                {
+                    if (handled[id]) endpoints.SetMute(id, false);
+                    if (endpoints.SetMute(id, true)) handled[id] = true;
+                }
+            }
+            else if (handled.Count > 0 && AllMuted(handled))
+            {
+                muted = true;
+            }
+            lastSeen = handled;
+            PostState();
+        }
+
+        DateTime lastCheck = DateTime.UtcNow;
+
         void Run()
         {
             while (true)
@@ -197,7 +230,15 @@ namespace MuteMyMic
                 if (!got)
                 {
                     if (queue.IsAddingCompleted) break;
-                    work = Resync;                                // safety re-check
+                    // Safety re-check. A long gap since the last one means the computer was asleep
+                    // (modern standby does not always announce it): re-apply the state from scratch.
+                    DateTime now = DateTime.UtcNow;
+                    work = (now - lastCheck).TotalMilliseconds > SafetyCheckMs * 4 ? (Action)ReassertNow : Resync;
+                    lastCheck = now;
+                }
+                else
+                {
+                    lastCheck = DateTime.UtcNow;
                 }
                 try
                 {

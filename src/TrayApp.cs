@@ -16,6 +16,8 @@ namespace MuteMyMic
         readonly OverlayForm overlay;
         readonly Timer topmostTimer;    // keeps the on-screen icon above other "always on top" windows
         readonly Timer watchdog;        // a user command got no answer from the audio thread in time
+        readonly Timer wakeTimer;       // re-applies the mute state a few seconds after waking up
+        int wakePasses;
         ToolStripMenuItem toggleItem;
         Font menuBoldFont;
         Icon iconLive, iconMuted;
@@ -62,7 +64,16 @@ namespace MuteMyMic
                 Balloon(L.Get("err.audio_busy"), ToolTipIcon.Warning);
             };
 
+            // After sleep the audio drivers come back over several seconds: check right away and twice more.
+            wakeTimer = new Timer { Interval = 4000 };
+            wakeTimer.Tick += (s, e) =>
+            {
+                if (--wakePasses <= 0) wakeTimer.Stop();
+                if (!exiting) audio.Reassert();
+            };
+
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
             SystemEvents.SessionSwitch += OnSessionSwitch;
             SystemEvents.SessionEnded += OnSessionEnded;
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
@@ -86,7 +97,7 @@ namespace MuteMyMic
                 new KeyValuePair<MicAction, Keys>(MicAction.Toggle, settings.Hotkey),
                 new KeyValuePair<MicAction, Keys>(MicAction.Mute, settings.HotkeyMute),
                 new KeyValuePair<MicAction, Keys>(MicAction.Unmute, settings.HotkeyUnmute),
-            });
+            }, settings.HotkeyAnyModifiers);
         }
 
         void BuildMenu()
@@ -160,7 +171,21 @@ namespace MuteMyMic
                 // Only undo what the lock did; if the user muted by hand, leave it muted.
                 if (mutedByLock && muted) audio.Do(MicAction.Unmute, false);
                 mutedByLock = false;
+                AfterWake();
             }
+        }
+
+        void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (!exiting && e.Mode == PowerModes.Resume) AfterWake();
+        }
+
+        void AfterWake()
+        {
+            audio.Reassert();
+            wakePasses = 2;
+            wakeTimer.Stop();
+            wakeTimer.Start();
         }
 
         // Windows remembers the mute state across restarts; switch the mics back on when the
@@ -334,6 +359,8 @@ namespace MuteMyMic
             topmostTimer.Stop();
             watchdog.Stop();
             SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            wakeTimer.Stop();
             SystemEvents.SessionSwitch -= OnSessionSwitch;
             SystemEvents.SessionEnded -= OnSessionEnded;
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
@@ -350,6 +377,7 @@ namespace MuteMyMic
             tray.Dispose();
             topmostTimer.Dispose();
             watchdog.Dispose();
+            wakeTimer.Dispose();
             if (iconLive != null) iconLive.Dispose();
             if (iconMuted != null) iconMuted.Dispose();
             if (menuBoldFont != null) menuBoldFont.Dispose();

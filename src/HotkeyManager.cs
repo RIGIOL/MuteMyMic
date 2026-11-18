@@ -21,7 +21,7 @@ namespace MuteMyMic
         internal const int WM_MOUSE_HOTKEY = 0x8001;  // WM_APP + 1, wParam = MicAction
         const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_NOREPEAT = 0x4000;
 
-        readonly List<int> keyIds = new List<int>();
+        readonly Dictionary<int, MicAction> keyIds = new Dictionary<int, MicAction>(); // hotkey id -> action
         MouseHookThread mouseHook;
 
         /// <summary>A hotkey was pressed or a command arrived from another MuteMyMic.exe. UI thread.</summary>
@@ -36,13 +36,15 @@ namespace MuteMyMic
         }
 
         /// <summary>Replaces all hotkeys. Returns the ones that could not be registered.</summary>
-        public List<Keys> Apply(IEnumerable<KeyValuePair<MicAction, Keys>> bindings)
+        /// anyModifiers: also fire while extra Shift / Ctrl / Alt are held (running and crouching in games).
+        public List<Keys> Apply(IEnumerable<KeyValuePair<MicAction, Keys>> bindings, bool anyModifiers)
         {
             UnregisterAll();
             var busy = new List<Keys>();
             var mouse = new Dictionary<Keys, MicAction>();
+            var list = new List<KeyValuePair<MicAction, Keys>>(bindings);
 
-            foreach (var b in bindings)
+            foreach (var b in list)
             {
                 Keys hotkey = b.Value;
                 if (hotkey == Keys.None) continue;
@@ -53,20 +55,37 @@ namespace MuteMyMic
                     continue;
                 }
 
-                uint mods = MOD_NOREPEAT;
-                if ((hotkey & Keys.Control) != 0) mods |= MOD_CONTROL;
-                if ((hotkey & Keys.Alt) != 0) mods |= MOD_ALT;
-                if ((hotkey & Keys.Shift) != 0) mods |= MOD_SHIFT;
-
                 int id = (int)b.Key;
-                if (RegisterHotKey(Handle, id, mods, (uint)keyCode)) keyIds.Add(id);
+                if (Register(id, hotkey)) keyIds[id] = b.Key;
                 else busy.Add(hotkey);
+            }
+
+            // The same key with every extra modifier combination, unless another binding uses that exact
+            // combination. Failures here are not reported: the plain hotkey already works.
+            if (anyModifiers)
+            {
+                var exact = new HashSet<Keys>();
+                foreach (var b in list) exact.Add(b.Value);
+                Keys[] extras = { Keys.Shift, Keys.Control, Keys.Alt, Keys.Shift | Keys.Control, Keys.Shift | Keys.Alt,
+                                  Keys.Control | Keys.Alt, Keys.Shift | Keys.Control | Keys.Alt };
+                foreach (var b in list)
+                {
+                    if (b.Value == Keys.None || Settings.IsMouseButton(b.Value & Keys.KeyCode)) continue;
+                    for (int i = 0; i < extras.Length; i++)
+                    {
+                        if ((b.Value & extras[i]) != 0) continue;
+                        Keys combo = b.Value | extras[i];
+                        if (exact.Contains(combo)) continue;
+                        int id = (int)b.Key * 16 + i + 1;
+                        if (Register(id, combo)) keyIds[id] = b.Key;
+                    }
+                }
             }
 
             if (mouse.Count > 0)
             {
                 // The hook thread gets its own copy of the bindings: nothing is shared or mutated later.
-                mouseHook = new MouseHookThread(Handle, mouse);
+                mouseHook = new MouseHookThread(Handle, mouse, anyModifiers);
                 if (!mouseHook.Start())
                 {
                     mouseHook.Dispose();
@@ -79,7 +98,7 @@ namespace MuteMyMic
 
         public void UnregisterAll()
         {
-            foreach (int id in keyIds) UnregisterHotKey(Handle, id);
+            foreach (int id in keyIds.Keys) UnregisterHotKey(Handle, id);
             keyIds.Clear();
             if (mouseHook != null)
             {
@@ -88,10 +107,22 @@ namespace MuteMyMic
             }
         }
 
+        bool Register(int id, Keys combo)
+        {
+            uint mods = MOD_NOREPEAT;
+            if ((combo & Keys.Control) != 0) mods |= MOD_CONTROL;
+            if ((combo & Keys.Alt) != 0) mods |= MOD_ALT;
+            if ((combo & Keys.Shift) != 0) mods |= MOD_SHIFT;
+            return RegisterHotKey(Handle, id, mods, (uint)(combo & Keys.KeyCode));
+        }
+
         protected override void WndProc(ref Message m)
         {
             int action = 0;
-            if (m.Msg == WM_HOTKEY || m.Msg == WM_MOUSE_HOTKEY || m.Msg == WM_COMMAND_ACTION)
+            MicAction bound;
+            if (m.Msg == WM_HOTKEY)
+                action = keyIds.TryGetValue(m.WParam.ToInt32(), out bound) ? (int)bound : 0;
+            else if (m.Msg == WM_MOUSE_HOTKEY || m.Msg == WM_COMMAND_ACTION)
                 action = m.WParam.ToInt32();
             if (action >= (int)MicAction.Toggle && action <= (int)MicAction.Unmute && Triggered != null)
                 Triggered((MicAction)action);
@@ -139,14 +170,16 @@ namespace MuteMyMic
 
         readonly IntPtr target;                         // window that receives WM_MOUSE_HOTKEY
         readonly Dictionary<Keys, MicAction> bindings;  // read-only after construction
+        readonly bool anyModifiers;
         Thread thread;
         uint threadId;
         IntPtr hook;
         LowLevelMouseProc proc;                         // field: keeps the delegate alive for native code
         Keys swallowUpOf = Keys.None;                   // touched only on the hook thread
 
-        public MouseHookThread(IntPtr target, Dictionary<Keys, MicAction> bindings)
+        public MouseHookThread(IntPtr target, Dictionary<Keys, MicAction> bindings, bool anyModifiers)
         {
+            this.anyModifiers = anyModifiers;
             this.target = target;
             this.bindings = new Dictionary<Keys, MicAction>(bindings);
         }
@@ -200,7 +233,7 @@ namespace MuteMyMic
                 {
                     bool down = msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
                     MicAction action;
-                    if (down && bindings.TryGetValue(button | CurrentModifiers(), out action))
+                    if (down && Find(button, CurrentModifiers(), out action))
                     {
                         // Do the work on the UI thread after returning: hooks must be instant.
                         HotkeyManager.PostMessage(target, HotkeyManager.WM_MOUSE_HOTKEY, new IntPtr((int)action), IntPtr.Zero);
@@ -215,6 +248,24 @@ namespace MuteMyMic
                 }
             }
             return CallNextHookEx(hook, nCode, wParam, lParam);
+        }
+
+        // Exact match first; with anyModifiers, otherwise the binding whose modifiers are all held, most specific first.
+        bool Find(Keys button, Keys held, out MicAction action)
+        {
+            if (bindings.TryGetValue(button | held, out action)) return true;
+            if (!anyModifiers) return false;
+            Keys best = Keys.None;
+            int bestCount = -1;
+            foreach (var b in bindings)
+            {
+                if ((b.Key & Keys.KeyCode) != button) continue;
+                Keys mods = b.Key & Keys.Modifiers;
+                if ((mods & ~held) != 0) continue;
+                int count = ((mods & Keys.Shift) != 0 ? 1 : 0) + ((mods & Keys.Control) != 0 ? 1 : 0) + ((mods & Keys.Alt) != 0 ? 1 : 0);
+                if (count > bestCount) { best = b.Key; bestCount = count; }
+            }
+            return bestCount >= 0 && bindings.TryGetValue(best, out action);
         }
 
         // Real keyboard state right now (Control.ModifierKeys can be stale in a background app).

@@ -152,7 +152,22 @@ namespace MuteMyMic
                 "Mute my Mic が起動しました。{0} でマイクのミュートを切り替えます。",
                 "Mute my Mic이 실행 중입니다. {0}을(를) 눌러 마이크를 끄거나 켜세요.");
 
-            A("st.muted", "Microphone off", "Микрофон выключен", "Мікрофон вимкнено", "Mikrofon aus",
+            A("set.any_mods",
+                "Hotkeys also work while Shift, Ctrl or Alt are held (handy in games)",
+                "Горячие клавиши срабатывают, даже если зажаты Shift, Ctrl или Alt (удобно в играх)",
+                "Гарячі клавіші спрацьовують, навіть якщо затиснуто Shift, Ctrl або Alt (зручно в іграх)",
+                "Tastenkürzel funktionieren auch bei gedrückter Umschalt-, Strg- oder Alt-Taste (praktisch in Spielen)",
+                "Les raccourcis marchent même si Maj, Ctrl ou Alt est enfoncé (pratique dans les jeux)",
+                "Las teclas rápidas funcionan aunque Mayús, Ctrl o Alt estén pulsadas (útil en juegos)",
+                "As teclas de atalho funcionam mesmo com Shift, Ctrl ou Alt pressionados (útil em jogos)",
+                "I tasti rapidi funzionano anche tenendo premuti Maiusc, Ctrl o Alt (utile nei giochi)",
+                "Skróty działają także przy wciśniętym Shift, Ctrl lub Alt (przydatne w grach)",
+                "Kısayollar Shift, Ctrl veya Alt basılıyken de çalışır (oyunlarda kullanışlı)",
+                "按住 Shift、Ctrl 或 Alt 时快捷键也有效（玩游戏时很方便）",
+                "Shift、Ctrl、Alt を押したままでもホットキーが効きます（ゲーム中に便利）",
+                "Shift, Ctrl, Alt를 누른 상태에서도 단축키가 작동합니다(게임할 때 편리)");
+
+            A("st.muted","Microphone off", "Микрофон выключен", "Мікрофон вимкнено", "Mikrofon aus",
                 "Micro coupé", "Micrófono apagado", "Microfone desligado", "Microfono spento", "Mikrofon wyłączony",
                 "Mikrofon kapalı", "麦克风已关闭", "マイク オフ", "마이크 꺼짐");
             A("st.live", "Microphone on", "Микрофон включён", "Мікрофон увімкнено", "Mikrofon an",

@@ -6,8 +6,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("Mute my Mic")]
 [assembly: AssemblyCompany("RIGIOL")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 RIGIOL. MIT License.")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 // Load system DLLs used through P/Invoke (user32, kernel32, gdi32, ole32, winmm) only from
 // System32. winmm.dll is not a "KnownDLL", so without this a DLL planted next to the exe would

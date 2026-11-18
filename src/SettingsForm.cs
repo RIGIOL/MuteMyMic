@@ -188,6 +188,10 @@ namespace MuteMyMic
             sound.Switch.Changed += v => { working.PlaySounds = v; volume.Enabled = v; };
             rows.Add(sound);
 
+            var anyMods = new OptionRow(L.Get("set.any_mods"), working.HotkeyAnyModifiers, fBody);
+            anyMods.Switch.Changed += v => working.HotkeyAnyModifiers = v;
+            rows.Add(anyMods);
+
             var lockRow = new OptionRow(L.Get("set.lock"), working.MuteOnLock, fBody);
             lockRow.Switch.Changed += v => working.MuteOnLock = v;
             rows.Add(lockRow);

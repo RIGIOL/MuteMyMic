@@ -28,6 +28,7 @@ namespace MuteMyMic
         public int OverlaySize = 64;
         public bool MuteOnLock = false;
         public bool StartMuted = false;         // only for manual starts, never when started with Windows
+        public bool HotkeyAnyModifiers = true;  // hotkeys also work while Shift / Ctrl / Alt are held (games)
         public List<string> ExcludedMics = new List<string>();  // device ids the user unticked
 
         public Keys HotkeyFor(MicAction action)
@@ -84,6 +85,7 @@ namespace MuteMyMic
                 if (values.TryGetValue("OverlaySize", out v) && int.TryParse(v, out n) && n >= 24 && n <= 256) s.OverlaySize = n;
                 if (values.TryGetValue("MuteOnLock", out v)) s.MuteOnLock = v == "1";
                 if (values.TryGetValue("StartMuted", out v)) s.StartMuted = v == "1";
+                if (values.TryGetValue("HotkeyAnyModifiers", out v)) s.HotkeyAnyModifiers = v != "0";
                 if (values.TryGetValue("ExcludedMics", out v))
                     foreach (var id in v.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
                         s.ExcludedMics.Add(id);
@@ -116,6 +118,7 @@ namespace MuteMyMic
                 "OverlaySize=" + OverlaySize,
                 "MuteOnLock=" + (MuteOnLock ? "1" : "0"),
                 "StartMuted=" + (StartMuted ? "1" : "0"),
+                "HotkeyAnyModifiers=" + (HotkeyAnyModifiers ? "1" : "0"),
                 "ExcludedMics=" + string.Join("|", ExcludedMics),
             });
         }
