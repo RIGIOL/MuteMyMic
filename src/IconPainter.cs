@@ -8,23 +8,24 @@ namespace MuteMyMic
     // Draws the microphone icons in code, so the app needs no image files.
     static class IconPainter
     {
-        public static readonly Color MutedColor = Color.FromArgb(230, 200, 35, 35);
-        public static readonly Color LiveColor = Color.FromArgb(230, 70, 70, 70);
         public static readonly Color TrayMutedColor = Color.FromArgb(255, 235, 60, 55);
 
-        /// <summary>Mic in a filled circle: on-screen indicator, window and exe icon.</summary>
-        public static Bitmap DrawBadge(int size, bool muted)
+        /// <summary>App icon (exe, windows, Start menu): sage disc, ink outline, crossed-out line mic.</summary>
+        public static Bitmap DrawAppIcon(int size)
         {
             var bmp = NewBitmap(size);
             using (var g = NewGraphics(bmp))
             {
-                Color bg = muted ? MutedColor : LiveColor;
-                using (var b = new SolidBrush(bg))
-                    g.FillEllipse(b, 0.5f, 0.5f, size - 1f, size - 1f);
-
-                float inner = size * 0.6f;
-                float off = (size - inner) / 2f;
-                DrawGlyph(g, new RectangleF(off, off, inner, inner), Color.White, muted, Color.FromArgb(255, bg), 2.6f);
+                float stroke = Math.Max(1f, size / 22f);
+                var disc = new RectangleF(stroke / 2 + 0.5f, stroke / 2 + 0.5f, size - stroke - 1, size - stroke - 1);
+                using (var b = new SolidBrush(Theme.Sage)) g.FillEllipse(b, disc);
+                using (var pen = new Pen(Theme.SageInk, stroke)) g.DrawEllipse(pen, disc);
+                // Small sizes: bigger, bolder glyph and no slash, so the mic stays readable at 16 px.
+                bool small = size < 48;
+                float ic = size * (small ? 0.62f : 0.54f);
+                float o = (size - ic) / 2;
+                float glyph = size <= 24 ? size / 10f : small ? size / 14f : size / 18f;
+                Theme.DrawMic(g, new RectangleF(o, o, ic, ic), Theme.SageInk, !small, Math.Max(1.3f, glyph));
             }
             return bmp;
         }
@@ -45,10 +46,10 @@ namespace MuteMyMic
                 }
                 var disc = new RectangleF(pad, pad, d, d);
                 float stroke = Math.Max(1.2f, size / 40f);
-                using (var b = new SolidBrush(Theme.Bg)) g.FillEllipse(b, disc);
-                using (var pen = new Pen(Theme.Ink, stroke)) g.DrawEllipse(pen, disc);
+                using (var b = new SolidBrush(Theme.Sage)) g.FillEllipse(b, disc);
+                using (var pen = new Pen(Theme.SageInk, stroke)) g.DrawEllipse(pen, disc);
                 float ic = d * 0.5f;
-                Theme.DrawMic(g, new RectangleF(pad + (d - ic) / 2, pad + (d - ic) / 2, ic, ic), Theme.Ink, true, Math.Max(1.4f, size / 30f));
+                Theme.DrawMic(g, new RectangleF(pad + (d - ic) / 2, pad + (d - ic) / 2, ic, ic), Theme.SageInk, true, Math.Max(1.4f, size / 30f));
             }
             return bmp;
         }

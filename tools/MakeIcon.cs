@@ -14,7 +14,7 @@ static class MakeIcon
         var images = new List<byte[]>();
         foreach (int s in sizes)
         {
-            using (var bmp = MuteMyMic.IconPainter.DrawBadge(s, true))
+            using (var bmp = MuteMyMic.IconPainter.DrawAppIcon(s))
             using (var ms = new MemoryStream())
             {
                 bmp.Save(ms, ImageFormat.Png);

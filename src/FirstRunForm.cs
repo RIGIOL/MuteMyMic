@@ -31,7 +31,7 @@ namespace MuteMyMic
             MaximizeBox = MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Bg;
-            Icon = IconPainter.ToIcon(IconPainter.DrawBadge(32, true));
+            Icon = IconPainter.ToIcon(IconPainter.DrawAppIcon(32));
 
             // Fixed fonts: the language list is shown in every script, so no CJK switch here.
             fTitle = Keep(Theme.Display(17f));

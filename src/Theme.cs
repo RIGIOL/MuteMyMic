@@ -9,11 +9,60 @@ namespace MuteMyMic
     // The look of the windows: sage paper, ink hairlines, rounded outline cards, pill toggles.
     static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(0xE7, 0xEE, 0xE4);
-        public static readonly Color Ink = Color.FromArgb(0x1D, 0x20, 0x1E);
-        public static readonly Color Dim = Color.FromArgb(0x5E, 0x66, 0x60);      // secondary text
-        public static readonly Color Faint = Color.FromArgb(0xA9, 0xB2, 0xA6);    // ring track, idle outlines
-        public static readonly Color Soft = Color.FromArgb(0xD7, 0xE0, 0xD3);     // hover and "recording" fill
+        // Fixed brand colours: the app icon and the on-screen icon look the same in any theme.
+        public static readonly Color Sage = Color.FromArgb(0xE7, 0xEE, 0xE4);
+        public static readonly Color SageInk = Color.FromArgb(0x1D, 0x20, 0x1E);
+
+        // Window colours: light or dark, following the Windows app theme (Refresh).
+        public static Color Bg = Sage;
+        public static Color Ink = SageInk;
+        public static Color Dim = Color.FromArgb(0x5E, 0x66, 0x60);      // secondary text
+        public static Color Faint = Color.FromArgb(0xA9, 0xB2, 0xA6);    // ring track, idle outlines
+        public static Color Soft = Color.FromArgb(0xD7, 0xE0, 0xD3);     // hover and "recording" fill
+        public static bool Dark { get; private set; }
+
+        /// <summary>Picks the light or dark palette from the Windows setting "Choose your app mode".</summary>
+        public static void Refresh()
+        {
+            Apply(AppsUseDarkTheme());
+        }
+
+        public static void Apply(bool dark)
+        {
+            Dark = dark;
+            if (Dark)
+            {
+                Bg = Color.FromArgb(0x1B, 0x1F, 0x1C);
+                Ink = Color.FromArgb(0xE2, 0xE9, 0xDF);
+                Dim = Color.FromArgb(0x8E, 0x97, 0x8F);
+                Faint = Color.FromArgb(0x4C, 0x54, 0x4E);
+                Soft = Color.FromArgb(0x29, 0x2F, 0x2B);
+            }
+            else
+            {
+                Bg = Sage;
+                Ink = SageInk;
+                Dim = Color.FromArgb(0x5E, 0x66, 0x60);
+                Faint = Color.FromArgb(0xA9, 0xB2, 0xA6);
+                Soft = Color.FromArgb(0xD7, 0xE0, 0xD3);
+            }
+        }
+
+        static bool AppsUseDarkTheme()
+        {
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    object v = key == null ? null : key.GetValue("AppsUseLightTheme");
+                    return v is int && (int)v == 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
         public static readonly Color Signal = Color.FromArgb(0xD4, 0x46, 0x2C);   // keyboard focus
 
         /// <summary>Screen pixels per logical pixel; set by the window being built.</summary>
@@ -128,10 +177,25 @@ namespace MuteMyMic
             if (!f.IsHandleCreated) return;
             try
             {
+                int dark = Dark ? 1 : 0;
+                DwmSetWindowAttribute(f.Handle, 20, ref dark, 4);    // DWMWA_USE_IMMERSIVE_DARK_MODE: dark caption buttons
                 int caption = ColorTranslator.ToWin32(Bg), text = ColorTranslator.ToWin32(Ink), border = ColorTranslator.ToWin32(Ink);
                 DwmSetWindowAttribute(f.Handle, 35, ref caption, 4); // DWMWA_CAPTION_COLOR
                 DwmSetWindowAttribute(f.Handle, 36, ref text, 4);    // DWMWA_TEXT_COLOR
                 DwmSetWindowAttribute(f.Handle, 34, ref border, 4);  // DWMWA_BORDER_COLOR
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        /// <summary>Windows 11 rounded corners (and its thin border) for a borderless window.</summary>
+        public static void RoundCorners(Form f)
+        {
+            if (!f.IsHandleCreated) return;
+            try
+            {
+                int round = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(f.Handle, 33, ref round, 4); // DWMWA_WINDOW_CORNER_PREFERENCE
             }
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }

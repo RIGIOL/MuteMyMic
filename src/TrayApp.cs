@@ -17,8 +17,7 @@ namespace MuteMyMic
         readonly Timer topmostTimer;    // keeps the on-screen icon above other "always on top" windows
         readonly Timer watchdog;        // a user command got no answer from the audio thread in time
         readonly Timer wakeTimer;       // re-applies the mute state a few seconds after waking up
-        ToolStripMenuItem toggleItem;
-        Font menuBoldFont;
+        TrayPanel panel;                // the small panel opened from the tray icon, while it is open
         Icon iconLive, iconMuted;
 
         Settings settings;
@@ -35,8 +34,11 @@ namespace MuteMyMic
             Autostart.RefreshPath();
 
             tray = new NotifyIcon { Visible = false };
-            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Do(MicAction.Toggle); };
-            BuildMenu();
+            tray.MouseClick += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left) Do(MicAction.Toggle);
+                else if (e.Button == MouseButtons.Right) ShowPanel();
+            };
             MakeTrayIcons();
 
             overlay = new OverlayForm();
@@ -100,20 +102,34 @@ namespace MuteMyMic
             }, settings.HotkeyAnyModifiers);
         }
 
-        void BuildMenu()
+        // Right click on the tray icon: state, which microphones are handled, Settings, Exit.
+        void ShowPanel()
         {
-            var old = tray.ContextMenuStrip;
-            var menu = new ContextMenuStrip();
-            toggleItem = new ToolStripMenuItem("", null, (s, e) => Do(MicAction.Toggle));
-            if (menuBoldFont == null) menuBoldFont = new Font(toggleItem.Font, FontStyle.Bold); // created once, not per rebuild
-            toggleItem.Font = menuBoldFont;
-            toggleItem.Text = L.Get(muted ? "menu.unmute" : "menu.mute");
-            menu.Items.Add(toggleItem);
-            menu.Items.Add(L.Get("menu.settings"), null, (s, e) => OpenSettings());
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(L.Get("menu.exit"), null, (s, e) => ExitApp());
-            tray.ContextMenuStrip = menu;
-            if (old != null) old.Dispose();
+            if (exiting) return;
+            if (settingsForm != null) { settingsForm.Activate(); return; }
+            if (panel != null) { panel.Close(); return; }
+
+            List<MicInfo> mics = audio.ListMics(1500);
+            var ui = System.Threading.SynchronizationContext.Current;
+            panel = new TrayPanel(mics, settings.ExcludedMics, muted);
+            panel.ToggleRequested += () => Do(MicAction.Toggle);
+            // Posted: the panel is closing at that moment, so open the next window after it is gone.
+            panel.SettingsRequested += () => ui.Post(_ => OpenSettings(), null);
+            panel.ExitRequested += () => ui.Post(_ => ExitApp(), null);
+            panel.MicHandledChanged += SetMicHandled;
+            panel.FormClosed += (s, e) => panel = null;   // a closed modeless form disposes itself
+            panel.ShowNear(Cursor.Position);
+        }
+
+        void SetMicHandled(string id, bool handled)
+        {
+            var excluded = new List<string>(settings.ExcludedMics);
+            excluded.Remove(id);
+            if (!handled) excluded.Add(id);
+            settings.ExcludedMics = excluded;
+            audio.SetExcluded(excluded);
+            try { settings.Save(); }
+            catch (Exception ex) { Log.Write(ex); }
         }
 
         // ---------------------------------------------------------------- muting
@@ -207,7 +223,7 @@ namespace MuteMyMic
             if (settings.Hotkey != Keys.None) tip += " (" + Settings.HotkeyToString(settings.Hotkey) + ")";
             tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip; // NotifyIcon throws above 63 chars
 
-            toggleItem.Text = L.Get(muted ? "menu.unmute" : "menu.mute");
+            if (panel != null) panel.SetMuted(muted);
 
             if (settingsForm != null) settingsForm.SetMuted(muted);
 
@@ -260,6 +276,7 @@ namespace MuteMyMic
         void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
             if (exiting || e.Category != UserPreferenceCategory.General) return;
+            Theme.Refresh();   // light or dark app mode may have changed; windows opened from now on follow it
             MakeTrayIcons();
             tray.Icon = muted ? iconMuted : iconLive;
         }
@@ -309,7 +326,6 @@ namespace MuteMyMic
             }
 
             L.Set(settings.Language);
-            BuildMenu();
             List<Keys> busy = ApplyHotkeys();
             if (busy.Count > 0)
                 MessageBox.Show(L.F("err.hotkey_busy", string.Join(", ", busy.ConvertAll(Settings.HotkeyToString))),
@@ -356,6 +372,7 @@ namespace MuteMyMic
             }
             exiting = true;
 
+            if (panel != null) panel.Close();
             topmostTimer.Stop();
             watchdog.Stop();
             SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
@@ -373,14 +390,12 @@ namespace MuteMyMic
 
             overlay.Close();
             tray.Visible = false;
-            if (tray.ContextMenuStrip != null) tray.ContextMenuStrip.Dispose();
             tray.Dispose();
             topmostTimer.Dispose();
             watchdog.Dispose();
             wakeTimer.Dispose();
             if (iconLive != null) iconLive.Dispose();
             if (iconMuted != null) iconMuted.Dispose();
-            if (menuBoldFont != null) menuBoldFont.Dispose();
             ExitThread();
         }
     }

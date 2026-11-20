@@ -62,7 +62,7 @@ namespace MuteMyMic
             BackColor = Theme.Bg;
             AutoScroll = true;
             using (var g = CreateGraphics()) Theme.K = g.DpiX / 96f;
-            Icon = IconPainter.ToIcon(IconPainter.DrawBadge(32, true));
+            Icon = IconPainter.ToIcon(IconPainter.DrawAppIcon(32));
 
             BuildUi();
         }
@@ -380,7 +380,7 @@ namespace MuteMyMic
 
         void ShowLanguageMenu(Control anchor)
         {
-            var menu = new ContextMenuStrip { Font = fBody, ShowImageMargin = false, ShowCheckMargin = true };
+            var menu = new ContextMenuStrip { Font = fBody, ShowImageMargin = false, ShowCheckMargin = true, Renderer = new ThemeMenuRenderer() };
             string currentCode = working.Language == "" ? L.Current : working.Language;
             for (int i = 0; i < L.Codes.Length; i++)
             {
