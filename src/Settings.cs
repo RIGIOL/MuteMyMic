@@ -29,6 +29,7 @@ namespace MuteMyMic
         public bool MuteOnLock = false;
         public bool StartMuted = false;         // only for manual starts, never when started with Windows
         public bool HotkeyAnyModifiers = true;  // hotkeys also work while Shift / Ctrl / Alt are held (games)
+        public int ThemeMode = 0;               // 0 = like Windows, 1 = light, 2 = dark
         public List<string> ExcludedMics = new List<string>();  // device ids the user unticked
 
         public Keys HotkeyFor(MicAction action)
@@ -86,6 +87,7 @@ namespace MuteMyMic
                 if (values.TryGetValue("MuteOnLock", out v)) s.MuteOnLock = v == "1";
                 if (values.TryGetValue("StartMuted", out v)) s.StartMuted = v == "1";
                 if (values.TryGetValue("HotkeyAnyModifiers", out v)) s.HotkeyAnyModifiers = v != "0";
+                if (values.TryGetValue("ThemeMode", out v) && int.TryParse(v, out n) && n >= 0 && n <= 2) s.ThemeMode = n;
                 if (values.TryGetValue("ExcludedMics", out v))
                     foreach (var id in v.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
                         s.ExcludedMics.Add(id);
@@ -119,6 +121,7 @@ namespace MuteMyMic
                 "MuteOnLock=" + (MuteOnLock ? "1" : "0"),
                 "StartMuted=" + (StartMuted ? "1" : "0"),
                 "HotkeyAnyModifiers=" + (HotkeyAnyModifiers ? "1" : "0"),
+                "ThemeMode=" + ThemeMode,
                 "ExcludedMics=" + string.Join("|", ExcludedMics),
             });
         }

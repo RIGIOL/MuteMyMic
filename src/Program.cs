@@ -30,6 +30,7 @@ namespace MuteMyMic
             }
 
             var settings = Settings.Load();
+            Theme.Mode = settings.ThemeMode;
             Theme.Refresh();
             L.Set(settings.Language == "" ? L.SystemLanguage() : settings.Language);
 

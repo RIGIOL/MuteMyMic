@@ -29,12 +29,12 @@ Every call app has its own mute button, and they don't know about each other. Mu
 
 ## Features
 
-- 🎙️ **System-wide mute** of all microphones — or only the ones you pick.
+- 🎙️ **System-wide mute** of all microphones, with exceptions if you need them.
 - ⌨️ **Hotkeys or mouse buttons** (middle / side buttons): mute/unmute toggle, plus separate *mute only* and *unmute only*. They work even while Shift, Ctrl or Alt are held (running and crouching in games).
 - 🔴 **On-screen indicator** while muted: choose the monitor, a corner or drag it anywhere; three sizes.
 - 🔔 **Click sound** on mute/unmute, with volume control.
-- 🗂️ **Tray panel** (right click): state, which microphones to mute, Settings and Exit.
-- 🌗 **Light and dark look** that follows the Windows app mode.
+- 🗂️ **Tray panel** (right click): microphone state (click to mute or unmute), Settings and Exit.
+- 🌗 **Light and dark look**: follows the Windows app mode, or pick one in Settings.
 - 🔒 **Mute on lock** (Win + L) and switch back on after unlocking — optional.
 - 🔄 **Stays in sync**: notices when the mic is muted or unmuted in Windows or another app; a mic plugged in while muted is muted instantly; after sleep it checks again that a muted mic really is muted.
 - ✅ **Never leaves you silent by accident**: the PC always starts with the microphones on, and quitting the app turns them back on.
@@ -45,7 +45,7 @@ Every call app has its own mute button, and they don't know about each other. Mu
 <p align="center">
   <img src="docs/settings.png" width="420" alt="Settings window">
   &nbsp;&nbsp;
-  <img src="docs/panel.png" width="300" alt="Tray panel: state, microphones, Settings and Exit">
+  <img src="docs/panel.png" width="300" alt="Tray panel: microphone state, Settings and Exit">
 </p>
 
 ## Install
@@ -53,7 +53,7 @@ Every call app has its own mute button, and they don't know about each other. Mu
 1. Download **`MuteMyMic.exe`** from the [latest release](https://github.com/RIGIOL/MuteMyMic/releases/latest).
 2. Put it in any permanent folder (e.g. `Documents\Mute my Mic`) and run it.
 3. Pick a language. The icon appears in the tray next to the clock — if you don't see it, click the `^` arrow and drag it onto the taskbar.
-4. **Left click** the icon to mute/unmute, **right click** for the panel with the microphones, *Settings* and *Exit*. The default hotkey is **Ctrl + Alt + F12**.
+4. **Left click** the icon to mute/unmute, **right click** for a small panel with *Settings* and *Exit*. The default hotkey is **Ctrl + Alt + F12**.
 
 > **"Windows protected your PC"?** The app is not code-signed (certificates cost money), so SmartScreen warns about any new unsigned program. Click **More info → Run anyway**. The code is open, and every release is built by GitHub Actions straight from this repository; a `.sha256` checksum is attached to each release.
 
@@ -86,12 +86,12 @@ The result is `bin\MuteMyMic.exe`.
 
 ### Возможности
 
-- 🎙️ Выключает **все** микрофоны в Windows (то же, что «Отключить звук» в параметрах звука) — или только выбранные.
+- 🎙️ Выключает **все** микрофоны в Windows (то же, что «Отключить звук» в параметрах звука); при желании — кроме выбранных исключений.
 - ⌨️ Горячие клавиши **или кнопки мыши** (средняя, боковые): «вкл./выкл.» (по умолчанию **Ctrl + Alt + F12**), а также отдельные «только выключить» и «только включить». Срабатывают, даже если зажаты Shift, Ctrl или Alt (бег и присед в играх).
 - 🔴 Значок перечёркнутого микрофона поверх всех окон, пока микрофон выключен: выбор монитора, угла и размера; пока открыты настройки, его можно перетащить мышью куда угодно.
 - 🔔 Короткий звук при выключении и включении, с регулировкой громкости.
-- 🗂️ **Панель в трее** (правый клик): состояние, какие микрофоны выключать, «Настройки» и «Выход».
-- 🌗 **Светлое и тёмное оформление** — следует теме приложений Windows.
+- 🗂️ **Панель в трее** (правый клик): состояние микрофона (клик выключает или включает), «Настройки» и «Выход».
+- 🌗 **Светлое и тёмное оформление**: как в Windows или на ваш выбор в настройках.
 - 🔒 По желанию: выключать микрофон при блокировке компьютера (Win + L) и включать обратно после разблокировки.
 - 🔄 Следит за изменениями извне: если выключить или включить микрофон в Windows или другой программе, значок это покажет; микрофон, подключённый в режиме «выключен», сразу выключается; после сна программа заново проверяет, что выключенный микрофон действительно выключен.
 - ✅ Компьютер всегда стартует с включёнными микрофонами, а при выходе из программы они включаются обратно.
@@ -104,7 +104,7 @@ The result is `bin\MuteMyMic.exe`.
 1. Скачайте **`MuteMyMic.exe`** со страницы [последней версии](https://github.com/RIGIOL/MuteMyMic/releases/latest).
 2. Положите его в любую постоянную папку (например, `Документы\Mute my Mic`) и запустите.
 3. Выберите язык. Иконка появится в трее возле часов — если её не видно, нажмите стрелку `^` и перетащите иконку на панель задач.
-4. **Левый клик** по иконке — выключить/включить микрофон, **правый** — панель с микрофонами, «Настройками» и «Выходом».
+4. **Левый клик** по иконке — выключить/включить микрофон, **правый** — небольшая панель с «Настройками» и «Выходом».
 
 > **Windows пишет «Windows защитила ваш компьютер»?** У программы нет цифровой подписи (она платная), поэтому SmartScreen предупреждает о любой новой неподписанной программе. Нажмите «Подробнее» → «Выполнить в любом случае». Код открыт, а каждую версию собирает GitHub Actions прямо из этого репозитория; к каждому релизу приложена контрольная сумма `.sha256`.
 

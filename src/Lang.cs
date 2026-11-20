@@ -77,12 +77,6 @@ namespace MuteMyMic
                 "Mute my Mic はすでに実行中です。通知領域（時計の横）のアイコンを確認してください。",
                 "Mute my Mic이 이미 실행 중입니다. 알림 영역(시계 옆)에서 아이콘을 확인하세요.");
 
-            A("menu.mute", "Mute microphone", "Выключить микрофон", "Вимкнути мікрофон", "Mikrofon stummschalten",
-                "Couper le micro", "Silenciar micrófono", "Silenciar microfone", "Disattiva microfono",
-                "Wycisz mikrofon", "Mikrofonu kapat", "关闭麦克风", "マイクをミュート", "마이크 음소거");
-            A("menu.unmute", "Unmute microphone", "Включить микрофон", "Увімкнути мікрофон", "Mikrofon einschalten",
-                "Réactiver le micro", "Activar micrófono", "Ativar microfone", "Riattiva microfono",
-                "Włącz mikrofon", "Mikrofonu aç", "打开麦克风", "マイクのミュートを解除", "마이크 음소거 해제");
             A("menu.settings", "Settings...", "Настройки...", "Налаштування...", "Einstellungen...", "Paramètres...",
                 "Configuración...", "Configurações...", "Impostazioni...", "Ustawienia...", "Ayarlar...",
                 "设置...", "設定...", "설정...");
@@ -156,11 +150,11 @@ namespace MuteMyMic
                 "Hotkeys also work while Shift, Ctrl or Alt are held (handy in games)",
                 "Горячие клавиши срабатывают, даже если зажаты Shift, Ctrl или Alt (удобно в играх)",
                 "Гарячі клавіші спрацьовують, навіть якщо затиснуто Shift, Ctrl або Alt (зручно в іграх)",
-                "Tastenkürzel funktionieren auch bei gedrückter Umschalt-, Strg- oder Alt-Taste (praktisch in Spielen)",
-                "Les raccourcis marchent même si Maj, Ctrl ou Alt est enfoncé (pratique dans les jeux)",
-                "Las teclas rápidas funcionan aunque Mayús, Ctrl o Alt estén pulsadas (útil en juegos)",
+                "Tastenkürzel funktionieren auch, wenn Shift, Ctrl oder Alt gedrückt ist (praktisch in Spielen)",
+                "Les raccourcis marchent même si Shift, Ctrl ou Alt est enfoncé (pratique dans les jeux)",
+                "Las teclas rápidas funcionan aunque Shift, Ctrl o Alt estén pulsadas (útil en juegos)",
                 "As teclas de atalho funcionam mesmo com Shift, Ctrl ou Alt pressionados (útil em jogos)",
-                "I tasti rapidi funzionano anche tenendo premuti Maiusc, Ctrl o Alt (utile nei giochi)",
+                "I tasti rapidi funzionano anche tenendo premuti Shift, Ctrl o Alt (utile nei giochi)",
                 "Skróty działają także przy wciśniętym Shift, Ctrl lub Alt (przydatne w grach)",
                 "Kısayollar Shift, Ctrl veya Alt basılıyken de çalışır (oyunlarda kullanışlı)",
                 "按住 Shift、Ctrl 或 Alt 时快捷键也有效（玩游戏时很方便）",
@@ -174,8 +168,8 @@ namespace MuteMyMic
                 "Micro actif", "Micrófono encendido", "Microfone ligado", "Microfono acceso", "Mikrofon włączony",
                 "Mikrofon açık", "麦克风已开启", "マイク オン", "마이크 켜짐");
             A("st.hint", "Click here to mute or unmute", "Нажмите сюда, чтобы выключить или включить",
-                "Натисніть сюди, щоб вимкнути або увімкнути", "Hier klicken zum Stummschalten oder Einschalten",
-                "Cliquez ici pour couper ou rétablir", "Haga clic aquí para silenciar o activar",
+                "Натисніть сюди, щоб вимкнути або увімкнути", "Hier klicken, um stumm- oder einzuschalten",
+                "Cliquez ici pour couper ou réactiver", "Haga clic aquí para silenciar o activar",
                 "Clique aqui para silenciar ou ativar", "Fai clic qui per disattivare o attivare",
                 "Kliknij tutaj, aby wyłączyć lub włączyć", "Kapatmak veya açmak için buraya tıklayın",
                 "点击此处关闭或开启", "ここをクリックしてオフ/オンを切り替え", "여기를 클릭해 끄거나 켜기");
@@ -230,23 +224,44 @@ namespace MuteMyMic
                 "このウィンドウを開いている間は、アイコンをマウスでドラッグできます。",
                 "이 창이 열려 있는 동안 마우스로 아이콘을 끌어 옮길 수 있습니다.");
             A("set.start_muted",
-                "Mute the microphone when Mute my Mic is started by hand (when started with Windows, the microphone is always on)",
-                "Выключать микрофон при запуске Mute my Mic вручную (при запуске вместе с Windows микрофон всегда включён)",
-                "Вимикати мікрофон під час запуску Mute my Mic вручну (під час запуску разом з Windows мікрофон завжди увімкнено)",
-                "Mikrofon stummschalten, wenn Mute my Mic von Hand gestartet wird (beim Start mit Windows ist das Mikrofon immer an)",
-                "Couper le micro quand Mute my Mic est lancé manuellement (au démarrage de Windows, le micro est toujours actif)",
-                "Silenciar el micrófono al abrir Mute my Mic manualmente (al iniciarse con Windows, el micrófono siempre está activo)",
-                "Silenciar o microfone ao abrir o Mute my Mic manualmente (ao iniciar com o Windows, o microfone fica sempre ativo)",
-                "Disattiva il microfono quando Mute my Mic viene avviato manualmente (all'avvio con Windows il microfono è sempre attivo)",
-                "Wyciszaj mikrofon po ręcznym uruchomieniu Mute my Mic (przy starcie z Windows mikrofon jest zawsze włączony)",
-                "Mute my Mic elle başlatıldığında mikrofonu kapat (Windows ile başladığında mikrofon her zaman açıktır)",
-                "手动启动 Mute my Mic 时关闭麦克风（随 Windows 启动时麦克风始终打开）",
-                "Mute my Mic を手動で起動したときにマイクをミュートする（Windows と同時に起動したときは常にマイク オン）",
-                "Mute my Mic을 직접 실행할 때 마이크 끄기 (Windows와 함께 시작될 때는 마이크가 항상 켜짐)");
+                "When you start the app yourself, mute the microphone right away",
+                "Когда вы сами запускаете программу, сразу выключать микрофон",
+                "Коли ви самі запускаєте програму, одразу вимикати мікрофон",
+                "Wenn Sie die App selbst starten, das Mikrofon sofort stummschalten",
+                "Quand vous lancez l'application vous-même, couper le micro tout de suite",
+                "Al abrir la aplicación a mano, silenciar el micrófono enseguida",
+                "Ao abrir o aplicativo manualmente, silenciar o microfone na hora",
+                "Quando avvii l'app a mano, disattivare subito il microfono",
+                "Po ręcznym uruchomieniu aplikacji od razu wyciszaj mikrofon",
+                "Uygulamayı kendiniz başlattığınızda mikrofonu hemen kapat",
+                "手动启动程序时立即关闭麦克风",
+                "アプリを手動で起動したら、すぐにマイクをミュートする",
+                "앱을 직접 실행하면 바로 마이크 끄기");
+            A("set.start_muted_note",
+                "When it starts together with Windows, the microphone is always on.",
+                "При автозапуске вместе с Windows микрофон всегда включён.",
+                "Під час автозапуску разом з Windows мікрофон завжди увімкнено.",
+                "Beim automatischen Start mit Windows ist das Mikrofon immer an.",
+                "Au démarrage automatique avec Windows, le micro est toujours actif.",
+                "Al iniciarse automáticamente con Windows, el micrófono siempre está activo.",
+                "Ao iniciar automaticamente com o Windows, o microfone fica sempre ativo.",
+                "All'avvio automatico con Windows il microfono è sempre attivo.",
+                "Przy automatycznym starcie z systemem Windows mikrofon jest zawsze włączony.",
+                "Windows ile otomatik başladığında mikrofon her zaman açıktır.",
+                "随 Windows 自动启动时，麦克风始终打开。",
+                "Windows と一緒に自動起動したときは、マイクは常にオンです。",
+                "Windows와 함께 자동 실행될 때는 마이크가 항상 켜져 있습니다.");
+            A("set.theme", "Appearance", "Оформление", "Оформлення", "Darstellung", "Apparence", "Apariencia",
+                "Aparência", "Aspetto", "Wygląd", "Görünüm", "外观", "外観", "모양");
+            A("theme.system", "Like Windows", "Как в Windows", "Як у Windows", "Wie Windows", "Comme Windows",
+                "Como Windows", "Como o Windows", "Come Windows", "Jak Windows", "Windows gibi", "跟随系统",
+                "Windows に合わせる", "Windows 설정");
+            A("theme.light", "Light", "Светлое", "Світле", "Hell", "Clair", "Claro", "Claro", "Chiaro", "Jasny",
+                "Açık", "浅色", "ライト", "밝게");
+            A("theme.dark", "Dark", "Тёмное", "Темне", "Dunkel", "Sombre", "Oscuro", "Escuro", "Scuro", "Ciemny",
+                "Koyu", "深色", "ダーク", "어둡게");
             A("set.version", "Version {0}", "Версия {0}", "Версія {0}", "Version {0}", "Version {0}", "Versión {0}",
                 "Versão {0}", "Versione {0}", "Wersja {0}", "Sürüm {0}", "版本 {0}", "バージョン {0}", "버전 {0}");
-            A("set.clear", "Clear", "Очистить", "Очистити", "Löschen", "Effacer", "Borrar", "Limpar", "Cancella",
-                "Wyczyść", "Temizle", "清除", "クリア", "지우기");
             A("set.hotkey_hint",
                 "Click the box, then press a key combination or a mouse button (middle or side).",
                 "Кликните в поле и нажмите сочетание клавиш или кнопку мыши (среднюю или боковую).",
@@ -294,13 +309,6 @@ namespace MuteMyMic
                 "마이크가 꺼져 있을 때 아이콘 표시");
             A("set.monitor", "Monitor:", "Монитор:", "Монітор:", "Bildschirm:", "Écran :", "Monitor:", "Monitor:",
                 "Monitor:", "Monitor:", "Monitör:", "显示器：", "モニター:", "모니터:");
-            A("set.monitor_primary", "Primary monitor", "Основной монитор", "Основний монітор", "Hauptbildschirm",
-                "Écran principal", "Monitor principal", "Monitor principal", "Monitor principale", "Monitor główny",
-                "Ana monitör", "主显示器", "メイン モニター", "주 모니터");
-            A("set.monitor_n", "Monitor {0} ({1}×{2})", "Монитор {0} ({1}×{2})", "Монітор {0} ({1}×{2})",
-                "Bildschirm {0} ({1}×{2})", "Écran {0} ({1}×{2})", "Monitor {0} ({1}×{2})", "Monitor {0} ({1}×{2})",
-                "Monitor {0} ({1}×{2})", "Monitor {0} ({1}×{2})", "Monitör {0} ({1}×{2})", "显示器 {0}（{1}×{2}）",
-                "モニター {0}（{1}×{2}）", "모니터 {0} ({1}×{2})");
             A("set.corner", "Corner:", "Угол экрана:", "Кут екрана:", "Ecke:", "Coin :", "Esquina:", "Canto:",
                 "Angolo:", "Narożnik:", "Köşe:", "位置：", "位置:", "위치:");
             A("corner.tl", "Top left", "Левый верхний", "Лівий верхній", "Oben links", "En haut à gauche",
@@ -328,20 +336,26 @@ namespace MuteMyMic
                 "Stummzuschaltende Mikrofone", "Micros à couper", "Micrófonos que silenciar",
                 "Microfones a silenciar", "Microfoni da disattivare", "Mikrofony do wyciszenia",
                 "Kapatılacak mikrofonlar", "要关闭的麦克风", "ミュートするマイク", "음소거할 마이크");
-            A("set.mics_hint",
-                "Unchecked microphones are left alone. Newly connected microphones are muted too.",
-                "Микрофоны без галочки программа не трогает. Новые подключённые микрофоны тоже выключаются.",
-                "Мікрофони без позначки програма не чіпає. Нові підключені мікрофони теж вимикаються.",
-                "Nicht markierte Mikrofone bleiben unverändert. Neu angeschlossene Mikrofone werden ebenfalls stummgeschaltet.",
-                "Les micros non cochés ne sont pas modifiés. Les micros branchés ensuite sont aussi coupés.",
-                "Los micrófonos sin marcar no se tocan. Los que se conecten después también se silencian.",
-                "Microfones desmarcados não são alterados. Microfones conectados depois também são silenciados.",
-                "I microfoni non selezionati non vengono toccati. Anche quelli collegati in seguito vengono disattivati.",
-                "Nieoznaczone mikrofony pozostają bez zmian. Nowo podłączone mikrofony też są wyciszane.",
-                "İşaretlenmemiş mikrofonlara dokunulmaz. Sonradan bağlanan mikrofonlar da kapatılır.",
-                "未勾选的麦克风不受影响。新连接的麦克风也会被关闭。",
-                "チェックを外したマイクは操作しません。新しく接続したマイクもミュートされます。",
-                "체크하지 않은 마이크는 건드리지 않습니다. 새로 연결한 마이크도 음소거됩니다.");
+            A("set.mics_all_except", "All microphones, except:", "Все микрофоны, кроме:", "Усі мікрофони, крім:",
+                "Alle Mikrofone außer:", "Tous les micros, sauf :", "Todos los micrófonos, excepto:",
+                "Todos os microfones, exceto:", "Tutti i microfoni, tranne:", "Wszystkie mikrofony oprócz:",
+                "Şunlar dışındaki tüm mikrofonlar:", "所有麦克风，除了：", "すべてのマイク。除外するもの：", "모든 마이크. 제외할 마이크:");
+            A("set.mics_no_except", "none", "нет", "немає", "keine", "aucun", "ninguno", "nenhum", "nessuno",
+                "brak", "yok", "无", "なし", "없음");
+            A("set.mics_except_hint",
+                "The app never touches the microphones picked as exceptions. Newly connected microphones are muted too.",
+                "Микрофоны из исключений программа не трогает. Новые подключённые микрофоны тоже выключаются.",
+                "Мікрофони з винятків програма не чіпає. Нові підключені мікрофони теж вимикаються.",
+                "Mikrofone in den Ausnahmen bleiben unverändert. Neu angeschlossene Mikrofone werden ebenfalls stummgeschaltet.",
+                "Les micros en exception ne sont jamais modifiés. Les micros branchés ensuite sont aussi coupés.",
+                "Los micrófonos de las excepciones no se tocan. Los que se conecten después también se silencian.",
+                "Os microfones nas exceções não são alterados. Microfones conectados depois também são silenciados.",
+                "I microfoni nelle eccezioni non vengono toccati. Anche quelli collegati in seguito vengono disattivati.",
+                "Mikrofony z wyjątków pozostają bez zmian. Nowo podłączone mikrofony też są wyciszane.",
+                "İstisnalardaki mikrofonlara dokunulmaz. Sonradan bağlanan mikrofonlar da kapatılır.",
+                "例外中的麦克风不受影响。新连接的麦克风也会被关闭。",
+                "除外したマイクは操作しません。新しく接続したマイクもミュートされます。",
+                "제외한 마이크는 건드리지 않습니다. 새로 연결한 마이크도 음소거됩니다.");
             A("set.grp_other", "Other", "Прочее", "Інше", "Sonstiges", "Autres", "Otros", "Outros", "Altro",
                 "Inne", "Diğer", "其他", "その他", "기타");
             A("set.lock",
@@ -417,7 +431,7 @@ namespace MuteMyMic
 
             A("first.welcome", "Welcome to Mute my Mic!", "Добро пожаловать в Mute my Mic!",
                 "Ласкаво просимо до Mute my Mic!", "Willkommen bei Mute my Mic!", "Bienvenue dans Mute my Mic !",
-                "¡Bienvenido a Mute my Mic!", "Bem-vindo ao Mute my Mic!", "Benvenuto in Mute my Mic!",
+                "¡Te damos la bienvenida a Mute my Mic!", "Boas-vindas ao Mute my Mic!", "Ti diamo il benvenuto in Mute my Mic!",
                 "Witamy w Mute my Mic!", "Mute my Mic'e hoş geldiniz!", "欢迎使用 Mute my Mic！",
                 "Mute my Mic へようこそ！", "Mute my Mic에 오신 것을 환영합니다!");
             A("first.choose_lang", "Choose a language:", "Выберите язык:", "Виберіть мову:", "Sprache wählen:",

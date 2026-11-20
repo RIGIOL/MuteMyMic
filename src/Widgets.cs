@@ -24,6 +24,24 @@ namespace MuteMyMic
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
+        // Clicking any control takes the focus, so a hotkey field that was waiting for a key stops waiting.
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (GetStyle(ControlStyles.Selectable) && CanFocus && !Focused) Focus();
+            base.OnMouseDown(e);
+        }
+
+        /// <summary>Outline rectangle for the whole control, aligned to whole pixels.</summary>
+        protected RectangleF Outline(int inset)
+        {
+            return Theme.Frame(new Rectangle(inset, inset, Width - 2 * inset, Height - 2 * inset));
+        }
+
+        protected void PaintFocus(Graphics g)
+        {
+            if (ShowFocus) Theme.DrawFocus(g, Outline(0), Height / 2f);
+        }
+
         protected bool ShowFocus
         {
             get { return Focused && ShowFocusCues; }
@@ -79,20 +97,29 @@ namespace MuteMyMic
         {
             var g = e.Graphics;
             Theme.Smooth(g);
-            float s = Theme.Stroke, f = Px(3);
-            var r = new RectangleF(f, f, Width - 2 * f - 1, Height - 2 * f - 1);
+            float s = Theme.Stroke;
+            RectangleF r = Outline(Px(3));
             Color ink = Enabled ? Theme.Ink : Theme.Faint;
             using (var path = Theme.Round(r, r.Height / 2))
+            using (var pen = new Pen(ink, s))
             {
-                if (on) using (var b = new SolidBrush(ink)) g.FillPath(b, path);
-                using (var pen = new Pen(ink, s)) g.DrawPath(pen, path);
+                if (on)
+                {
+                    // Filled capsule with a paper-coloured knob on the right.
+                    using (var b = new SolidBrush(ink)) g.FillPath(b, path);
+                    g.DrawPath(pen, path);
+                    float knob = r.Height - Px(6);
+                    using (var b = new SolidBrush(Theme.Bg))
+                        g.FillEllipse(b, r.Right - Px(3) - knob, r.Y + Px(3), knob, knob);
+                }
+                else
+                {
+                    // Outlined capsule; the knob is the left end's own circle, so the lines never double up.
+                    g.DrawPath(pen, path);
+                    g.DrawEllipse(pen, r.X, r.Y, r.Height, r.Height);
+                }
             }
-            float knob = r.Height - Px(6);
-            float kx = on ? r.Right - Px(3) - knob : r.X + Px(3);
-            var kr = new RectangleF(kx, r.Y + Px(3), knob, knob);
-            using (var b = new SolidBrush(Theme.Bg)) g.FillEllipse(b, kr);
-            if (!on) using (var pen = new Pen(ink, s)) g.DrawEllipse(pen, kr);
-            if (ShowFocus) Theme.DrawFocus(g, new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Height / 2f);
+            PaintFocus(g);
         }
     }
 
@@ -140,16 +167,18 @@ namespace MuteMyMic
             var g = e.Graphics;
             Theme.Smooth(g);
             float s = Theme.Stroke;
-            var r = new RectangleF(s, s, Width - 2 * s - 1, Height - 2 * s - 1);
+            RectangleF r = Outline(Px(1));
             Color fill = filled ? Theme.Ink : (Hover ? Theme.Soft : Theme.Bg);
             using (var path = Theme.Round(r, r.Height / 2))
             {
                 using (var b = new SolidBrush(fill)) g.FillPath(b, path);
                 using (var pen = new Pen(Theme.Ink, s)) g.DrawPath(pen, path);
             }
-            TextRenderer.DrawText(g, Text, Font, ClientRectangle, filled ? Theme.Bg : Theme.Ink, fill,
-                                  TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            if (ShowFocus) Theme.DrawFocus(g, new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Height / 2f);
+            var tr = new Rectangle(Px(14), 0, Width - Px(28), Height);
+            TextRenderer.DrawText(g, Text, Font, tr, filled ? Theme.Bg : Theme.Ink, fill,
+                                  TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+                                  | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            PaintFocus(g);
         }
     }
 
@@ -169,36 +198,53 @@ namespace MuteMyMic
             Theme.Smooth(e.Graphics);
             float s = Theme.Stroke;
             using (var pen = new Pen(Theme.Ink, s))
-            using (var path = Theme.Round(new RectangleF(s / 2, s / 2, Width - s - 1, Height - s - 1), Theme.Px(20)))
+            using (var path = Theme.Round(Theme.Frame(ClientRectangle), Theme.Px(20)))
                 e.Graphics.DrawPath(pen, path);
         }
     }
 
-    // A line of the options list: wrapped text, a switch on the right, hairlines between lines.
+    // A line of the options list: wrapped text, a switch (or another control) on the right,
+    // hairlines between lines.
     class OptionRow : Widget
     {
-        public readonly Pill Switch;
+        public readonly Pill Switch;   // null when the row was built around another control
+        readonly Control right;
         public Control Extra;     // optional control under the text (the volume slider)
+        public string Note;       // optional grey explanation under the text
+        public Font NoteFont;
         public bool Last;
-        Rectangle textRect;
+        Rectangle textRect, noteRect;
 
-        public OptionRow(string text, bool value, Font font)
+        public OptionRow(string text, bool value, Font font) : this(text, new Pill(value), font)
+        {
+            Switch = (Pill)right;
+        }
+
+        public OptionRow(string text, Control rightControl, Font font)
         {
             Text = text;
             Font = font;
-            Switch = new Pill(value);
-            Controls.Add(Switch);
-            Switch.AccessibleName = text;
+            right = rightControl;
+            Controls.Add(right);
+            right.AccessibleName = text;
         }
 
         /// <summary>Sizes the row for the given width and lays out its children.</summary>
         public void Arrange(int width)
         {
             int padY = Px(10), gap = Px(14);
+            Control Switch = right;
             int textWidth = width - Switch.Width - gap;
             Size ts = TextRenderer.MeasureText(Text, Font, new Size(textWidth, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             textRect = new Rectangle(0, padY, textWidth, ts.Height);
             int h = padY + ts.Height;
+            noteRect = Rectangle.Empty;
+            if (!string.IsNullOrEmpty(Note) && NoteFont != null)
+            {
+                Size ns = TextRenderer.MeasureText(Note, NoteFont, new Size(textWidth, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                noteRect = new Rectangle(0, h + Px(3), textWidth, ns.Height);
+                h = noteRect.Bottom;
+            }
             if (Extra != null)
             {
                 Extra.Location = new Point(0, h + Px(8));
@@ -207,6 +253,7 @@ namespace MuteMyMic
                 h = Extra.Bottom;
             }
             h += padY;
+            h = Math.Max(h, Switch.Height + 2 * Px(8));   // a tall control (button) must not cover the hairlines
             Size = new Size(width, h);
             int top = Extra != null ? padY + (ts.Height - Switch.Height) / 2 : (h - Switch.Height) / 2;
             Switch.Location = new Point(width - Switch.Width, Math.Max(Px(4), top));
@@ -216,6 +263,8 @@ namespace MuteMyMic
         {
             var g = e.Graphics;
             TextRenderer.DrawText(g, Text, Font, textRect, Theme.Ink, Theme.Bg, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            if (!noteRect.IsEmpty)
+                TextRenderer.DrawText(g, Note, NoteFont, noteRect, Theme.Dim, Theme.Bg, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             using (var pen = new Pen(Theme.Ink, 1))
             {
                 g.DrawLine(pen, 0, 0, Width, 0);
@@ -271,6 +320,11 @@ namespace MuteMyMic
             e.SuppressKeyPress = true;
             e.Handled = true;
             Keys key = e.KeyCode;
+            if (key == Keys.Escape && e.Modifiers == Keys.None)
+            {
+                Release();   // Esc: stop waiting, keep the old value
+                return;
+            }
             bool modifierOnly = key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu
                                 || key == Keys.LWin || key == Keys.RWin;
             if (modifierOnly)
@@ -295,6 +349,7 @@ namespace MuteMyMic
             if (e.Button == MouseButtons.Left && Value != Keys.None && ClearBox.Contains(e.Location))
             {
                 SetValue(Keys.None);
+                Release();
                 return;
             }
             Keys button = e.Button == MouseButtons.Middle ? Keys.MButton
@@ -317,11 +372,21 @@ namespace MuteMyMic
             base.OnLostFocus(e);
         }
 
+        // One combination per click: after it is taken (or refused) the field stops listening,
+        // so keys pressed afterwards for other things are never recorded by accident.
         void Try(Keys combo)
         {
             partial = null;
             if (Accept == null || Accept(combo)) SetValue(combo);
-            else Invalidate();
+            Release();
+        }
+
+        void Release()
+        {
+            partial = null;
+            Form form = FindForm();
+            if (form != null && Focused) form.ActiveControl = null;
+            Invalidate();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -329,7 +394,7 @@ namespace MuteMyMic
             var g = e.Graphics;
             Theme.Smooth(g);
             float s = Theme.Stroke;
-            var r = new RectangleF(s / 2, s / 2, Width - s - 1, Height - s - 1);
+            RectangleF r = Outline(0);
             bool recording = Focused;
             using (var path = Theme.Round(r, Px(9)))
             {
@@ -410,21 +475,25 @@ namespace MuteMyMic
             var g = e.Graphics;
             Theme.Smooth(g);
             float s = Theme.Stroke;
-            var r = new RectangleF(s / 2, s / 2, Width - s - 1, Height - s - 1);
+            RectangleF r = Outline(0);
             float w = r.Width / items.Length;
             using (var outline = Theme.Round(r, r.Height / 2))
             {
                 if (selected >= 0)
                 {
-                    var clip = g.Clip;
-                    g.SetClip(outline);
-                    using (var b = new SolidBrush(Theme.Ink)) g.FillRectangle(b, r.X + w * selected, r.Y, w, r.Height);
-                    g.Clip = clip;
+                    // A real shape for the chosen cell (a clipped rectangle has jagged, un-smoothed ends).
+                    var cellRect = new RectangleF(r.X + w * selected, r.Y, w, r.Height);
+                    using (var cellPath = Theme.RoundEnds(cellRect, r.Height / 2, selected == 0, selected == items.Length - 1))
+                    using (var b = new SolidBrush(Theme.Ink))
+                        g.FillPath(b, cellPath);
                 }
                 using (var pen = new Pen(Theme.Ink, s))
                 {
                     for (int i = 1; i < items.Length; i++)
-                        if (i != selected && i != selected + 1) g.DrawLine(pen, r.X + w * i, r.Y + Px(6), r.X + w * i, r.Bottom - Px(6));
+                    {
+                        float x = (float)Math.Round(r.X + w * i) + s / 2;
+                        if (i != selected && i != selected + 1) g.DrawLine(pen, x, r.Y + Px(6), x, r.Bottom - Px(6));
+                    }
                     g.DrawPath(pen, outline);
                 }
             }
@@ -435,7 +504,7 @@ namespace MuteMyMic
                 TextRenderer.DrawText(g, items[i], Font, cell, on ? Theme.Bg : Theme.Ink, on ? Theme.Ink : Theme.Bg,
                                       TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
-            if (ShowFocus) Theme.DrawFocus(g, new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Height / 2f);
+            PaintFocus(g);
         }
     }
 
@@ -524,14 +593,15 @@ namespace MuteMyMic
             Theme.Smooth(g);
             float s = Theme.Stroke;
             Color ink = Enabled ? Theme.Ink : Theme.Faint;
-            var r = new RectangleF(s / 2, s / 2, Width - s - 1, Height - s - 1);
+            RectangleF r = Outline(0);
             float fillW = r.Width * value / 100f;
             using (var outline = Theme.Round(r, r.Height / 2))
             {
-                var clip = g.Clip;
-                g.SetClip(outline);
-                using (var b = new SolidBrush(ink)) g.FillRectangle(b, r.X, r.Y, fillW, r.Height);
-                g.Clip = clip;
+                // The filled part is its own capsule, so its ends are smoothed like the outline.
+                if (value > 0)
+                    using (var fillPath = Theme.Round(new RectangleF(r.X, r.Y, Math.Max(fillW, r.Height), r.Height), r.Height / 2))
+                    using (var b = new SolidBrush(ink))
+                        g.FillPath(b, fillPath);
                 using (var pen = new Pen(ink, s)) g.DrawPath(pen, outline);
             }
             string text = value + "%";
@@ -540,17 +610,16 @@ namespace MuteMyMic
             bool covered = fillW > tr.X;
             TextRenderer.DrawText(g, text, Font, tr, covered ? Theme.Bg : ink, covered ? ink : Theme.Bg,
                                   TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            if (ShowFocus) Theme.DrawFocus(g, new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Height / 2f);
+            PaintFocus(g);
         }
     }
 
-    // Big status line: round mic button, state text, ring with "selected / all" microphones.
+    // Big status line: round mic button and the state text; a click mutes or unmutes.
     class StatusPill : Widget
     {
         bool muted;
-        int selected, total;
         public string StateText = "", HintText = "";
-        public Font StateFont, HintFont, RingFont;
+        public Font StateFont, HintFont;
         public event Action ToggleRequested;
 
         public StatusPill()
@@ -565,13 +634,6 @@ namespace MuteMyMic
         {
             get { return muted; }
             set { muted = value; Invalidate(); }
-        }
-
-        public void SetCount(int selected, int total)
-        {
-            this.selected = selected;
-            this.total = total;
-            Invalidate();
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
@@ -591,7 +653,7 @@ namespace MuteMyMic
             var g = e.Graphics;
             Theme.Smooth(g);
             float s = Theme.Stroke;
-            var r = new RectangleF(s / 2, s / 2, Width - s - 1, Height - s - 1);
+            RectangleF r = Outline(0);
             using (var pen = new Pen(Theme.Ink, s))
             using (var path = Theme.Round(r, r.Height / 2))
             {
@@ -600,34 +662,18 @@ namespace MuteMyMic
             }
             Color back = Hover ? Theme.Soft : Theme.Bg;
 
-            // Mic button
-            float d = Height - Px(20);
-            var circle = new RectangleF(Px(10), (Height - d) / 2f, d, d);
+            // Mic button, on whole pixels so its outline is as clean as the capsule's
+            int d = Height - Px(20);
+            RectangleF circle = Theme.Frame(new Rectangle(Px(10), (Height - d) / 2, d, d));
             using (var b = new SolidBrush(muted ? Theme.Ink : back)) g.FillEllipse(b, circle);
             using (var pen = new Pen(Theme.Ink, s)) g.DrawEllipse(pen, circle);
             float ic = d * 0.5f;
-            Theme.DrawMic(g, new RectangleF(circle.X + (d - ic) / 2, circle.Y + (d - ic) / 2, ic, ic),
+            Theme.DrawMic(g, new RectangleF(circle.X + (circle.Width - ic) / 2, circle.Y + (circle.Height - ic) / 2, ic, ic),
                           muted ? Theme.Bg : Theme.Ink, muted, Math.Max(1.2f, 1.5f * Theme.K));
-
-            // Ring
-            float rd = Height - Px(16);
-            var ring = new RectangleF(Width - Px(10) - rd, (Height - rd) / 2f, rd, rd);
-            bool showRing = total > 0;
-            if (showRing)
-            {
-                float w = Math.Max(2f, 3f * Theme.K);
-                var rr = RectangleF.Inflate(ring, -w / 2, -w / 2);
-                using (var pen = new Pen(Theme.Faint, w)) g.DrawEllipse(pen, rr);
-                if (selected > 0)
-                    using (var pen = new Pen(Theme.Ink, w) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
-                        g.DrawArc(pen, rr, -90, 360f * selected / total - (selected == total ? 0 : 0.01f));
-                TextRenderer.DrawText(g, selected + "/" + total, RingFont, Rectangle.Round(ring), Theme.Ink, back,
-                                      TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            }
 
             // Texts
             int tx = (int)circle.Right + Px(14);
-            int right = showRing ? (int)ring.X - Px(10) : Width - Px(18);
+            int right = Width - Px(18);
             Size s1 = TextRenderer.MeasureText(StateText, StateFont);
             Size s2 = TextRenderer.MeasureText(g, HintText, HintFont, new Size(right - tx, 0), TextFormatFlags.WordBreak);
             int top = (Height - s1.Height - s2.Height) / 2;
@@ -635,7 +681,7 @@ namespace MuteMyMic
                                   TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
             TextRenderer.DrawText(g, HintText, HintFont, new Rectangle(tx, top + s1.Height, right - tx, s2.Height), Theme.Dim, back,
                                   TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-            if (ShowFocus) Theme.DrawFocus(g, new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Height / 2f);
+            PaintFocus(g);
         }
     }
 
@@ -739,7 +785,7 @@ namespace MuteMyMic
             int sel = SelectedIndex();
             for (int i = 0; i < rects.Length; i++)
             {
-                RectangleF r = rects[i];
+                RectangleF r = Theme.Frame(Rectangle.Round(rects[i]));
                 using (var path = Theme.Round(r, Px(4)))
                 {
                     if (i != sel)
@@ -777,7 +823,7 @@ namespace MuteMyMic
                 dy = bottom ? sr.Bottom - m - dot : sr.Y + m;
             }
             using (var b = new SolidBrush(working.ShowOverlay ? Theme.Ink : Theme.Faint)) g.FillEllipse(b, dx, dy, dot, dot);
-            if (ShowFocus) Theme.DrawFocus(g, new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Px(6));
+            if (ShowFocus) Theme.DrawFocus(g, Outline(0), Px(6));
         }
     }
 

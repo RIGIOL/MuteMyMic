@@ -102,34 +102,21 @@ namespace MuteMyMic
             }, settings.HotkeyAnyModifiers);
         }
 
-        // Right click on the tray icon: state, which microphones are handled, Settings, Exit.
+        // Right click on the tray icon: state, Settings, Exit.
         void ShowPanel()
         {
             if (exiting) return;
             if (settingsForm != null) { settingsForm.Activate(); return; }
             if (panel != null) { panel.Close(); return; }
 
-            List<MicInfo> mics = audio.ListMics(1500);
             var ui = System.Threading.SynchronizationContext.Current;
-            panel = new TrayPanel(mics, settings.ExcludedMics, muted);
+            panel = new TrayPanel(muted);
             panel.ToggleRequested += () => Do(MicAction.Toggle);
             // Posted: the panel is closing at that moment, so open the next window after it is gone.
             panel.SettingsRequested += () => ui.Post(_ => OpenSettings(), null);
             panel.ExitRequested += () => ui.Post(_ => ExitApp(), null);
-            panel.MicHandledChanged += SetMicHandled;
             panel.FormClosed += (s, e) => panel = null;   // a closed modeless form disposes itself
             panel.ShowNear(Cursor.Position);
-        }
-
-        void SetMicHandled(string id, bool handled)
-        {
-            var excluded = new List<string>(settings.ExcludedMics);
-            excluded.Remove(id);
-            if (!handled) excluded.Add(id);
-            settings.ExcludedMics = excluded;
-            audio.SetExcluded(excluded);
-            try { settings.Save(); }
-            catch (Exception ex) { Log.Write(ex); }
         }
 
         // ---------------------------------------------------------------- muting

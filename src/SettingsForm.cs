@@ -23,6 +23,7 @@ namespace MuteMyMic
 
         readonly Settings working;
         readonly string originalLanguage;
+        readonly int originalThemeMode;
         readonly string originalState;
         readonly List<MicInfo> mics;
         readonly List<string> absentExcluded = new List<string>(); // unticked mics that aren't plugged in now
@@ -40,19 +41,22 @@ namespace MuteMyMic
         ScreenPicker picker;
         TextLabel cornerLabel;
         readonly List<HotkeyField> hotkeyFields = new List<HotkeyField>();
-        readonly List<Pill> micSwitches = new List<Pill>();
+        readonly HashSet<string> exceptions = new HashSet<string>();  // plugged-in mics the app leaves alone
+        PillButton exceptButton;
 
         // mics: from AudioService (read on the audio thread, so a hung driver can't freeze this window)
         public SettingsForm(Settings current, List<MicInfo> mics, bool muted)
         {
             working = current.Clone();
             originalLanguage = L.Current;
+            originalThemeMode = Theme.Mode;
             autostart = Autostart.IsEnabled();
             this.muted = muted;
 
             this.mics = mics ?? new List<MicInfo>();
             foreach (var id in working.ExcludedMics)
                 if (!this.mics.Exists(m => m.Id == id)) absentExcluded.Add(id);
+                else exceptions.Add(id);
 
             originalState = State();
 
@@ -127,7 +131,6 @@ namespace MuteMyMic
             hotkeyFields.Clear();
             if (tips != null) tips.Dispose();
             tips = new ToolTip();
-            micSwitches.Clear();
 
             MakeFonts();
             Text = "Mute my Mic — " + L.Get("set.title");
@@ -153,7 +156,6 @@ namespace MuteMyMic
             {
                 StateFont = fState,
                 HintFont = fSmall,
-                RingFont = fSmall,
                 StateText = L.Get(muted ? "st.muted" : "st.live"),
                 HintText = L.Get("st.hint"),
                 Muted = muted,
@@ -195,12 +197,31 @@ namespace MuteMyMic
             var lockRow = new OptionRow(L.Get("set.lock"), working.MuteOnLock, fBody);
             lockRow.Switch.Changed += v => working.MuteOnLock = v;
             rows.Add(lockRow);
-            var mutedStart = new OptionRow(L.Get("set.start_muted"), working.StartMuted, fBody);
+            var mutedStart = new OptionRow(L.Get("set.start_muted"), working.StartMuted, fBody)
+            {
+                Note = L.Get("set.start_muted_note"),
+                NoteFont = fCaption,
+            };
             mutedStart.Switch.Changed += v => working.StartMuted = v;
             rows.Add(mutedStart);
             var auto = new OptionRow(L.Get("set.autostart"), autostart, fBody);
             auto.Switch.Changed += v => autostart = v;
             rows.Add(auto);
+
+            // Appearance: the window is rebuilt at once in the chosen colours.
+            var theme = new Segmented(new[] { L.Get("theme.system"), L.Get("theme.light"), L.Get("theme.dark") }, working.ThemeMode, fCaption)
+            {
+                Width = inner * 2 / 3,
+            };
+            theme.Changed += i =>
+            {
+                SyncMics();
+                working.ThemeMode = i;
+                Theme.Mode = i;
+                Theme.Refresh();
+                BeginInvoke(new Action(() => { BackColor = Theme.Bg; Theme.StyleWindow(this); BuildUi(); }));
+            };
+            rows.Add(new OptionRow(L.Get("set.theme"), theme, fBody));
             y = PlaceRows(rows, y, pad, inner);
             y += Px(18);
 
@@ -214,20 +235,16 @@ namespace MuteMyMic
             }
             else
             {
-                var micRows = new List<OptionRow>();
-                foreach (var m in mics)
-                {
-                    var row = new OptionRow(m.Name, !working.ExcludedMics.Contains(m.Id), fBody);
-                    row.Switch.Changed += v => UpdateCount();
-                    micSwitches.Add(row.Switch);
-                    micRows.Add(row);
-                }
-                y = PlaceRows(micRows, y, pad, inner);
-                var hint = new TextLabel(L.Get("set.mics_hint"), fCaption, Theme.Dim, inner) { Location = new Point(pad, y + Px(6)) };
+                // "All microphones, except:" + a button with the exceptions; no full list on the page.
+                exceptButton = new PillButton("", false, fSmall) { Width = inner / 2 };
+                exceptButton.Click += (s, e) => ShowExceptionsMenu(exceptButton);
+                UpdateExceptButton();
+                var row = new OptionRow(L.Get("set.mics_all_except"), exceptButton, fBody) { Last = true };
+                y = PlaceRows(new List<OptionRow> { row }, y, pad, inner);
+                var hint = new TextLabel(L.Get("set.mics_except_hint"), fCaption, Theme.Dim, inner) { Location = new Point(pad, y + Px(6)) };
                 page.Controls.Add(hint);
                 y = hint.Bottom;
             }
-            UpdateCount();
             y += Px(20);
 
             // Version + buttons
@@ -248,9 +265,18 @@ namespace MuteMyMic
             CancelButton = cancel;
             page.Size = new Size(width, y);
             Controls.Add(page);
+            ReleaseFocusOnClick(page);
             FitToScreen();
             ResumeLayout(true);
             built = true;
+        }
+
+        // A click on empty space, a card or a label ends a hotkey recording: focus goes back to the window.
+        void ReleaseFocusOnClick(Control root)
+        {
+            if (root is Widget) return;   // widgets take the focus themselves when clicked
+            root.MouseDown += (s, e) => ActiveControl = null;
+            foreach (Control c in root.Controls) ReleaseFocusOnClick(c);
         }
 
         int SectionHead(string text, int y, int pad, int inner)
@@ -370,12 +396,40 @@ namespace MuteMyMic
             cornerLabel.Invalidate();
         }
 
-        void UpdateCount()
+        void UpdateExceptButton()
         {
-            if (status == null) return;
-            int on = 0;
-            foreach (var p in micSwitches) if (p.Checked) on++;
-            status.SetCount(on, micSwitches.Count);
+            var names = new List<string>();
+            foreach (var m in mics) if (exceptions.Contains(m.Id)) names.Add(ShortName(m.Name));
+            exceptButton.Text = (names.Count == 0 ? L.Get("set.mics_no_except") : string.Join(", ", names)) + "  ▾";
+            exceptButton.Invalidate();
+        }
+
+        // "Microphone (Realtek(R) Audio)" -> "Realtek(R) Audio": the device part is what tells them apart.
+        static string ShortName(string name)
+        {
+            int open = name.IndexOf('(');
+            if (open > 0 && name.EndsWith(")")) return name.Substring(open + 1, name.Length - open - 2);
+            return name;
+        }
+
+        // Ticked = left alone. The menu stays open while ticking, so several can be chosen at once.
+        void ShowExceptionsMenu(Control anchor)
+        {
+            var menu = new ContextMenuStrip { Font = fBody, ShowImageMargin = false, ShowCheckMargin = true, Renderer = new ThemeMenuRenderer() };
+            foreach (var m in mics)
+            {
+                MicInfo mic = m;
+                var item = new ToolStripMenuItem(m.Name) { Checked = exceptions.Contains(m.Id), CheckOnClick = true };
+                item.CheckedChanged += (s, e) =>
+                {
+                    if (item.Checked) exceptions.Add(mic.Id); else exceptions.Remove(mic.Id);
+                    UpdateExceptButton();
+                };
+                menu.Items.Add(item);
+            }
+            menu.Closing += (s, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
+            menu.Closed += (s, e) => BeginInvoke(new Action(menu.Dispose));
+            menu.Show(anchor, new Point(0, anchor.Height));
         }
 
         void ShowLanguageMenu(Control anchor)
@@ -419,10 +473,8 @@ namespace MuteMyMic
 
         void SyncMics()
         {
-            if (micSwitches.Count != mics.Count) return;
             var excluded = new List<string>(absentExcluded);
-            for (int i = 0; i < mics.Count; i++)
-                if (!micSwitches[i].Checked) excluded.Add(mics[i].Id);
+            foreach (var m in mics) if (exceptions.Contains(m.Id)) excluded.Add(m.Id);
             working.ExcludedMics = excluded;
         }
 
@@ -501,7 +553,12 @@ namespace MuteMyMic
                     }
                 }
             }
-            if (DialogResult != DialogResult.OK) L.Set(originalLanguage);
+            if (DialogResult != DialogResult.OK)
+            {
+                L.Set(originalLanguage);
+                Theme.Mode = originalThemeMode;   // cancelled: back to the colours from before
+                Theme.Refresh();
+            }
             base.OnFormClosing(e);
         }
 

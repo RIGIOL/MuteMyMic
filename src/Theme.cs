@@ -21,10 +21,13 @@ namespace MuteMyMic
         public static Color Soft = Color.FromArgb(0xD7, 0xE0, 0xD3);     // hover and "recording" fill
         public static bool Dark { get; private set; }
 
-        /// <summary>Picks the light or dark palette from the Windows setting "Choose your app mode".</summary>
+        /// <summary>0 = follow Windows, 1 = always light, 2 = always dark (Settings.ThemeMode).</summary>
+        public static int Mode;
+
+        /// <summary>Picks the light or dark palette: the chosen one, or the Windows setting "Choose your app mode".</summary>
         public static void Refresh()
         {
-            Apply(AppsUseDarkTheme());
+            Apply(Mode == 2 || (Mode == 0 && AppsUseDarkTheme()));
         }
 
         public static void Apply(bool dark)
@@ -135,9 +138,36 @@ namespace MuteMyMic
             return p;
         }
 
+        // Whole-pixel line width: fractional widths blur straight edges unevenly (one side soft,
+        // the other sharp), which shows as "steps" on the rounded outlines.
         public static float Stroke
         {
-            get { return Math.Max(1f, 1.25f * K); }
+            get { return Math.Max(1f, (float)Math.Round(1.25f * K)); }
+        }
+
+        /// <summary>
+        /// The outline rectangle for a shape filling these pixel bounds: inset by half the stroke,
+        /// so with PixelOffsetMode.HighQuality the line covers whole pixels instead of straddling two.
+        /// </summary>
+        public static RectangleF Frame(Rectangle bounds)
+        {
+            float h = Stroke / 2;
+            return new RectangleF(bounds.X + h, bounds.Y + h, bounds.Width - Stroke, bounds.Height - Stroke);
+        }
+
+        /// <summary>Rectangle with only the chosen ends rounded (selected segment of a capsule).</summary>
+        public static GraphicsPath RoundEnds(RectangleF r, float radius, bool left, bool right)
+        {
+            float d = Math.Min(radius * 2, Math.Min(r.Width * 2, r.Height));
+            var p = new GraphicsPath();
+            if (left) { p.AddArc(r.X, r.Y, d, d, 180, 90); }
+            else p.AddLine(r.X, r.Y, r.X, r.Y);
+            if (right) { p.AddArc(r.Right - d, r.Y, d, d, 270, 90); p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); }
+            else { p.AddLine(r.Right, r.Y, r.Right, r.Bottom); }
+            if (left) p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            else p.AddLine(r.X, r.Bottom, r.X, r.Bottom);
+            p.CloseFigure();
+            return p;
         }
 
         /// <summary>Line-art microphone on a 24-unit grid; muted adds the slash.</summary>

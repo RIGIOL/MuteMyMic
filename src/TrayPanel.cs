@@ -5,17 +5,16 @@ using System.Windows.Forms;
 
 namespace MuteMyMic
 {
-    // Small panel that opens from the tray icon (right click): microphone state, which microphones
-    // the app handles, Settings and Exit. Closes as soon as it loses focus.
+    // Small panel that opens from the tray icon (right click): microphone state (click to mute or
+    // unmute), Settings and Exit. Closes as soon as it loses focus.
     class TrayPanel : Form
     {
         public event Action ToggleRequested, SettingsRequested, ExitRequested;
-        public event Action<string, bool> MicHandledChanged;   // device id, handled
 
         readonly List<Font> fonts = new List<Font>();
         readonly StatusPill status;
 
-        public TrayPanel(List<MicInfo> mics, ICollection<string> excluded, bool muted)
+        public TrayPanel(bool muted)
         {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -25,15 +24,13 @@ namespace MuteMyMic
             BackColor = Theme.Bg;
             using (var g = CreateGraphics()) Theme.K = g.DpiX / 96f;
 
-            Font fState = Keep(Theme.Display(11f)), fBody = Keep(Theme.Mono(9f)), fSmall = Keep(Theme.Mono(8f));
-            Font fHead = Keep(Theme.Mono(8f, FontStyle.Bold));
+            Font fState = Keep(Theme.Display(11f)), fSmall = Keep(Theme.Mono(8f));
             int pad = Theme.Px(14), width = Theme.Px(340), inner = width - 2 * pad, y = pad;
 
             status = new StatusPill
             {
                 StateFont = fState,
                 HintFont = fSmall,
-                RingFont = fSmall,
                 StateText = L.Get(muted ? "st.muted" : "st.live"),
                 HintText = L.Get("st.hint"),
                 Muted = muted,
@@ -42,41 +39,10 @@ namespace MuteMyMic
             status.AccessibleName = L.Get("st.hint");
             status.ToggleRequested += () => { if (ToggleRequested != null) ToggleRequested(); };
             Controls.Add(status);
-            y = status.Bottom + Theme.Px(14);
+            y = status.Bottom + Theme.Px(12);
 
-            var head = new TextLabel(L.Get("set.grp_mics").ToUpper(System.Globalization.CultureInfo.CurrentCulture), fHead, Theme.Ink, inner)
-            {
-                Location = new Point(pad, y),
-            };
-            Controls.Add(head);
-            y = head.Bottom + Theme.Px(4);
-
-            var switches = new List<Pill>();
-            if (mics.Count == 0)
-            {
-                var none = new TextLabel(L.Get("err.no_mics"), fSmall, Theme.Dim, inner) { Location = new Point(pad, y) };
-                Controls.Add(none);
-                y = none.Bottom;
-            }
-            for (int i = 0; i < mics.Count; i++)
-            {
-                MicInfo mic = mics[i];
-                var row = new OptionRow(mic.Name, !excluded.Contains(mic.Id), fBody) { Last = i == mics.Count - 1 };
-                row.Arrange(inner);
-                row.Location = new Point(pad, y);
-                row.Switch.Changed += v =>
-                {
-                    UpdateCount(switches);
-                    if (MicHandledChanged != null) MicHandledChanged(mic.Id, v);
-                };
-                switches.Add(row.Switch);
-                Controls.Add(row);
-                y = row.Bottom;
-            }
-            UpdateCount(switches);
-            y += Theme.Px(14);
-
-            var settings = new PillButton(L.Get("menu.settings"), false, fSmall);
+            // Menu texts end with "..."; on a button that opens a window directly it is just noise.
+            var settings = new PillButton(L.Get("menu.settings").TrimEnd('.', '…', '。', '．', ' '), false, fSmall);
             var exit = new PillButton(L.Get("menu.exit"), false, fSmall);
             settings.Location = new Point(pad, y);
             exit.Location = new Point(width - pad - exit.Width, y);
@@ -93,13 +59,6 @@ namespace MuteMyMic
         {
             fonts.Add(f);
             return f;
-        }
-
-        void UpdateCount(List<Pill> switches)
-        {
-            int on = 0;
-            foreach (var p in switches) if (p.Checked) on++;
-            status.SetCount(on, switches.Count);
         }
 
         public void SetMuted(bool muted)
