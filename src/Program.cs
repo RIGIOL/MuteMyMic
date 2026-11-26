@@ -61,7 +61,7 @@ namespace MuteMyMic
                             settings.Save();
                             if (form.Autostart) Autostart.Set(true);
                         }
-                        catch { }
+                        catch (Exception ex) { Log.Write(ex); }
                     }
                     L.Set(settings.Language);
                 }

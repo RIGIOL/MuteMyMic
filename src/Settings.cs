@@ -57,11 +57,31 @@ namespace MuteMyMic
         public static Settings Load()
         {
             var s = new Settings();
+            if (!File.Exists(FilePath)) return s;
+
+            // The file exists but may be held for a moment (antivirus, backup, sync at sign-in).
+            // Falling back to defaults here would look like a first run and overwrite the real file.
+            string[] lines = null;
+            for (int attempt = 0; lines == null; attempt++)
+            {
+                try { lines = File.ReadAllLines(FilePath); }
+                catch (Exception ex)
+                {
+                    if (attempt < 9 && (ex is IOException || ex is UnauthorizedAccessException))
+                    {
+                        System.Threading.Thread.Sleep(300);
+                        continue;
+                    }
+                    Log.Write("Could not read settings.ini, using defaults for this run without saving them: " + ex.Message);
+                    s.Language = L.SystemLanguage();   // not a first run: nothing gets written over the file
+                    return s;
+                }
+            }
+
             try
             {
-                if (!File.Exists(FilePath)) return s;
                 var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var line in File.ReadAllLines(FilePath))
+                foreach (var line in lines)
                 {
                     int eq = line.IndexOf('=');
                     if (eq > 0) values[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();

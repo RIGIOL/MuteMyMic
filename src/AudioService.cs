@@ -206,7 +206,17 @@ namespace MuteMyMic
                 foreach (var id in new List<string>(handled.Keys))
                 {
                     if (handled[id]) endpoints.SetMute(id, false);
-                    if (endpoints.SetMute(id, true)) handled[id] = true;
+                    if (endpoints.SetMute(id, true))
+                    {
+                        handled[id] = true;
+                    }
+                    else
+                    {
+                        // The mic may now be live: recorded as "on" it counts as newly seen,
+                        // so the next re-check mutes it instead of taking it for the user's choice.
+                        handled[id] = false;
+                        Log.Write("Re-applying mute after wake failed for one microphone; will retry");
+                    }
                 }
             }
             else if (handled.Count > 0 && AllMuted(handled))
@@ -227,35 +237,36 @@ namespace MuteMyMic
                 bool got;
                 try { got = queue.TryTake(out work, SafetyCheckMs); }
                 catch (InvalidOperationException) { break; }     // CompleteAdding was called
-                if (!got)
-                {
-                    if (queue.IsAddingCompleted) break;
-                    // Safety re-check. A long gap since the last one means the computer was asleep
-                    // (modern standby does not always announce it): re-apply the state from scratch.
-                    DateTime now = DateTime.UtcNow;
-                    work = (now - lastCheck).TotalMilliseconds > SafetyCheckMs * 4 ? (Action)ReassertNow : Resync;
-                    lastCheck = now;
-                }
-                else
-                {
-                    lastCheck = DateTime.UtcNow;
-                }
-                var watch = System.Diagnostics.Stopwatch.StartNew();
-                try
-                {
-                    work();
-                    // A slow driver delays every hotkey press queued behind it: leave a trace for diagnosis.
-                    if (watch.ElapsedMilliseconds > 1000)
-                        Log.Write("Slow audio work: " + work.Method.Name + " took " + watch.ElapsedMilliseconds + " ms");
-                }
-                catch (Exception ex)
-                {
-                    // Never let one failure kill the audio thread: rebuild and carry on.
-                    Log.Write(ex);
-                    ResetEndpoints();
-                }
+                if (!got && queue.IsAddingCompleted) break;
+                // A long gap since the last pass means the computer was asleep (modern standby does not
+                // always announce it): re-apply the state from scratch first. Checked before any work,
+                // because a waking driver often queues a notification before the timeout comes round.
+                DateTime now = DateTime.UtcNow;
+                bool slept = (now - lastCheck).TotalMilliseconds > SafetyCheckMs * 4;
+                lastCheck = now;
+                if (slept) RunTimed(ReassertNow);
+                if (got) RunTimed(work);
+                else if (!slept) RunTimed(Resync);   // nothing queued: the regular safety re-check
             }
             ResetEndpoints();
+        }
+
+        void RunTimed(Action work)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                work();
+                // A slow driver delays every hotkey press queued behind it: leave a trace for diagnosis.
+                if (watch.ElapsedMilliseconds > 1000)
+                    Log.Write("Slow audio work: " + work.Method.Name + " took " + watch.ElapsedMilliseconds + " ms");
+            }
+            catch (Exception ex)
+            {
+                // Never let one failure kill the audio thread: rebuild and carry on.
+                Log.Write(ex);
+                ResetEndpoints();
+            }
         }
 
         void Enqueue(Action work)

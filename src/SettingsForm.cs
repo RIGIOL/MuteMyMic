@@ -119,6 +119,7 @@ namespace MuteMyMic
 
         void BuildUi()
         {
+            int focusIndex = built ? FocusIndex() : -1;
             SuspendLayout();
             AutoScrollPosition = Point.Empty;
             var oldFonts = new List<Font>(fonts);
@@ -161,7 +162,7 @@ namespace MuteMyMic
                 Muted = muted,
                 Bounds = new Rectangle(pad, y, inner, Px(70)),
             };
-            status.AccessibleName = L.Get("st.hint");
+            status.AccessibleDescription = L.Get("st.hint");
             status.ToggleRequested += () => { if (ToggleRequested != null) ToggleRequested(); };
             page.Controls.Add(status);
             y += status.Height + Px(12);
@@ -269,6 +270,23 @@ namespace MuteMyMic
             FitToScreen();
             ResumeLayout(true);
             built = true;
+            // Same layout in the new theme / language: put the focus back where the keyboard left it.
+            var stops = TabStops();
+            if (focusIndex >= 0 && focusIndex < stops.Count) stops[focusIndex].Focus();
+        }
+
+        // Position of the focused control in Tab order, kept across a rebuild of the window.
+        int FocusIndex()
+        {
+            return ActiveControl == null ? -1 : TabStops().IndexOf(ActiveControl);
+        }
+
+        List<Control> TabStops()
+        {
+            var list = new List<Control>();
+            for (Control c = GetNextControl(this, true); c != null; c = GetNextControl(c, true))
+                if (c.CanSelect && c.TabStop) list.Add(c);
+            return list;
         }
 
         // A click on empty space, a card or a label ends a hotkey recording: focus goes back to the window.

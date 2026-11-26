@@ -51,6 +51,61 @@ namespace MuteMyMic
         {
             return Theme.Px(v);
         }
+
+        // ---------------------------------------------------------------- screen readers
+        // Owner-drawn controls tell Narrator their state through these; the defaults change nothing.
+
+        protected virtual string AccessibleNameNow { get { return null; } }       // null = AccessibleName / Text
+        protected virtual string AccessibleValueNow { get { return null; } }
+        protected virtual AccessibleStates AccessibleExtraStates { get { return AccessibleStates.None; } }
+        protected virtual string AccessibleActionName { get { return null; } }    // null = no default action
+        protected virtual void AccessibleDoAction() { }
+
+        /// <summary>Tells screen readers that the name, value or state just changed.</summary>
+        protected void NotifyAccessible(AccessibleEvents what)
+        {
+            if (IsHandleCreated) AccessibilityNotifyClients(what, -1);
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new WidgetAccessible(this);
+        }
+
+        sealed class WidgetAccessible : ControlAccessibleObject
+        {
+            readonly Widget w;
+
+            public WidgetAccessible(Widget owner) : base(owner) { w = owner; }
+
+            public override string Name
+            {
+                get { return w.AccessibleNameNow ?? base.Name; }
+                set { base.Name = value; }
+            }
+
+            public override string Value
+            {
+                get { return w.AccessibleValueNow ?? base.Value; }
+                set { base.Value = value; }
+            }
+
+            public override AccessibleStates State
+            {
+                get { return base.State | w.AccessibleExtraStates; }
+            }
+
+            public override string DefaultAction
+            {
+                get { return w.AccessibleActionName ?? base.DefaultAction; }
+            }
+
+            public override void DoDefaultAction()
+            {
+                if (w.AccessibleActionName != null) w.AccessibleDoAction();
+                else base.DoDefaultAction();
+            }
+        }
     }
 
     // On/off switch: an outlined capsule, filled with ink when on.
@@ -77,9 +132,18 @@ namespace MuteMyMic
                 if (on == value) return;
                 on = value;
                 Invalidate();
+                NotifyAccessible(AccessibleEvents.StateChange);
                 if (Changed != null) Changed(on);
             }
         }
+
+        protected override AccessibleStates AccessibleExtraStates
+        {
+            get { return on ? AccessibleStates.Checked : AccessibleStates.None; }
+        }
+
+        protected override string AccessibleActionName { get { return "Toggle"; } }
+        protected override void AccessibleDoAction() { if (Enabled) Checked = !Checked; }
 
         protected override void OnMouseClick(MouseEventArgs e)
         {
@@ -222,6 +286,9 @@ namespace MuteMyMic
 
         public OptionRow(string text, Control rightControl, Font font)
         {
+            // Only a container: Tab goes straight to the switch inside, not to an invisible stop on the row.
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
             Text = text;
             Font = font;
             right = rightControl;
@@ -293,6 +360,7 @@ namespace MuteMyMic
             TabStop = true;
             SetStyle(ControlStyles.Selectable, true);
             AccessibleRole = AccessibleRole.Text;
+            AccessibleDescription = Settings.HotkeyToString(value);
             Height = Px(32);
         }
 
@@ -302,6 +370,7 @@ namespace MuteMyMic
             partial = null;
             AccessibleDescription = Settings.HotkeyToString(combo);
             Invalidate();
+            NotifyAccessible(AccessibleEvents.ValueChange);
             if (Changed != null) Changed();
         }
 
@@ -310,13 +379,48 @@ namespace MuteMyMic
             get { return new Rectangle(Width - Px(28), 0, Px(28), Height); }
         }
 
+        // Focus alone does not record: Tab must be able to pass through the field.
+        // A click, Enter or Space starts recording; one combination later it stops again.
+        bool recording;
+
+        protected override string AccessibleValueNow { get { return Settings.HotkeyToString(Value); } }
+
+        protected override string AccessibleActionName { get { return "Record"; } }
+        protected override void AccessibleDoAction() { Focus(); StartRecording(); }
+
+        void StartRecording()
+        {
+            recording = true;
+            partial = null;
+            Invalidate();
+        }
+
         protected override bool IsInputKey(Keys keyData)
         {
-            return true; // every key, including arrows and Tab, is a candidate hotkey
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Tab) return false;      // Tab / Shift+Tab always move the focus
+            if (recording) return true;             // every other key, arrows and Enter included, is a candidate
+            return key == Keys.Enter || key == Keys.Space || key == Keys.Delete || key == Keys.Back;
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            if (!recording)
+            {
+                base.OnKeyDown(e);
+                if (e.Modifiers != Keys.None) return;
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+                {
+                    StartRecording();
+                    e.Handled = e.SuppressKeyPress = true;
+                }
+                else if (e.KeyCode == Keys.Delete || e.KeyCode == Keys.Back)
+                {
+                    if (Value != Keys.None) SetValue(Keys.None);   // keyboard twin of the cross
+                    e.Handled = e.SuppressKeyPress = true;
+                }
+                return;
+            }
             e.SuppressKeyPress = true;
             e.Handled = true;
             Keys key = e.KeyCode;
@@ -358,6 +462,7 @@ namespace MuteMyMic
                         : Keys.None;
             Focus();
             if (button != Keys.None) Try(Control.ModifierKeys | button);
+            else if (e.Button == MouseButtons.Left) StartRecording();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -369,6 +474,7 @@ namespace MuteMyMic
         protected override void OnLostFocus(EventArgs e)
         {
             partial = null;
+            recording = false;
             base.OnLostFocus(e);
         }
 
@@ -381,11 +487,11 @@ namespace MuteMyMic
             Release();
         }
 
+        // Stops listening but keeps the focus here, so Tab carries on from this field.
         void Release()
         {
             partial = null;
-            Form form = FindForm();
-            if (form != null && Focused) form.ActiveControl = null;
+            recording = false;
             Invalidate();
         }
 
@@ -395,7 +501,6 @@ namespace MuteMyMic
             Theme.Smooth(g);
             float s = Theme.Stroke;
             RectangleF r = Outline(0);
-            bool recording = Focused;
             using (var path = Theme.Round(r, Px(9)))
             {
                 if (recording || Hover) using (var b = new SolidBrush(Theme.Soft)) g.FillPath(b, path);
@@ -419,6 +524,7 @@ namespace MuteMyMic
                     g.DrawLine(pen, cx - c, cy + c, cx + c, cy - c);
                 }
             }
+            if (ShowFocus && !recording) Theme.DrawFocus(g, r, Px(9));   // reached with Tab, not listening yet
         }
     }
 
@@ -437,6 +543,7 @@ namespace MuteMyMic
             Cursor = Cursors.Hand;
             TabStop = true;
             SetStyle(ControlStyles.Selectable, true);
+            AccessibleRole = AccessibleRole.ComboBox;   // one choice out of a few, changed with the arrows
             Height = Px(28);
         }
 
@@ -448,8 +555,14 @@ namespace MuteMyMic
                 if (value < 0 || value >= items.Length || value == selected) return;
                 selected = value;
                 Invalidate();
+                NotifyAccessible(AccessibleEvents.ValueChange);
                 if (Changed != null) Changed(selected);
             }
+        }
+
+        protected override string AccessibleValueNow
+        {
+            get { return selected >= 0 && selected < items.Length ? items[selected] : ""; }
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
@@ -536,9 +649,12 @@ namespace MuteMyMic
                 if (v == this.value) return;
                 this.value = v;
                 Invalidate();
+                NotifyAccessible(AccessibleEvents.ValueChange);
                 if (Changed != null) Changed(v);
             }
         }
+
+        protected override string AccessibleValueNow { get { return value + "%"; } }
 
         void SetFromX(int x)
         {
@@ -618,9 +734,28 @@ namespace MuteMyMic
     class StatusPill : Widget
     {
         bool muted;
-        public string StateText = "", HintText = "";
+        string stateText = "";
+        public string HintText = "";
         public Font StateFont, HintFont;
         public event Action ToggleRequested;
+
+        /// <summary>"Microphone is off / on": drawn, and also what Narrator reads as the name.</summary>
+        public string StateText
+        {
+            get { return stateText; }
+            set
+            {
+                if (value == stateText) return;
+                stateText = value ?? "";
+                Invalidate();
+                NotifyAccessible(AccessibleEvents.NameChange);
+            }
+        }
+
+        protected override string AccessibleNameNow { get { return stateText; } }
+
+        protected override string AccessibleActionName { get { return "Toggle"; } }
+        protected override void AccessibleDoAction() { if (ToggleRequested != null) ToggleRequested(); }
 
         public StatusPill()
         {

@@ -36,7 +36,7 @@ namespace MuteMyMic
                 Muted = muted,
                 Bounds = new Rectangle(pad, y, inner, Theme.Px(62)),
             };
-            status.AccessibleName = L.Get("st.hint");
+            status.AccessibleDescription = L.Get("st.hint");
             status.ToggleRequested += () => { if (ToggleRequested != null) ToggleRequested(); };
             Controls.Add(status);
             y = status.Bottom + Theme.Px(12);
