@@ -6,67 +6,121 @@ using System.Windows.Forms;
 
 namespace MuteMyMic
 {
-    // The look of the windows: sage paper, ink hairlines, rounded outline cards, pill toggles.
-    static class Theme
+    /// <summary>Settings.ThemeMode; the numbers are what settings.ini stores.</summary>
+    enum ThemeMode { System = 0, Light = 1, Dark = 2 }
+
+    /// <summary>One set of window colours.</summary>
+    // Palette never reads Theme (Theme reads Palette), so the two always initialise in a safe order.
+    sealed class Palette
     {
         // Fixed brand colours: the app icon and the on-screen icon look the same in any theme.
         public static readonly Color Sage = Color.FromArgb(0xE7, 0xEE, 0xE4);
         public static readonly Color SageInk = Color.FromArgb(0x1D, 0x20, 0x1E);
+        public static readonly Color Signal = Color.FromArgb(0xD4, 0x46, 0x2C);   // keyboard focus
 
-        // Window colours: light or dark, following the Windows app theme (Refresh).
-        public static Color Bg = Sage;
-        public static Color Ink = SageInk;
-        public static Color Dim = Color.FromArgb(0x5E, 0x66, 0x60);      // secondary text
-        public static Color Faint = Color.FromArgb(0xA9, 0xB2, 0xA6);    // ring track, idle outlines
-        public static Color Soft = Color.FromArgb(0xD7, 0xE0, 0xD3);     // hover and "recording" fill
-        public static bool Dark { get; private set; }
+        public Color Bg, Ink, Dim, Faint, Soft, Focus;
+        public bool Dark;        // dark caption buttons
+        public bool System;      // Windows high contrast: leave the title bar to Windows
 
-        /// <summary>0 = follow Windows, 1 = always light, 2 = always dark (Settings.ThemeMode).</summary>
-        public static int Mode;
-
-        /// <summary>Picks the light or dark palette: the chosen one, or the Windows setting "Choose your app mode".</summary>
-        public static void Refresh()
+        public static readonly Palette Light = new Palette
         {
-            Apply(Mode == 2 || (Mode == 0 && AppsUseDarkTheme()));
+            Bg = Sage, Ink = SageInk,
+            Dim = Color.FromArgb(0x56, 0x5E, 0x58),     // 4.9:1 even on the hover fill
+            Faint = Color.FromArgb(0xA9, 0xB2, 0xA6),
+            Soft = Color.FromArgb(0xD7, 0xE0, 0xD3),
+            Focus = Signal,
+        };
+
+        public static readonly Palette DarkPalette = new Palette
+        {
+            Bg = Color.FromArgb(0x1B, 0x1F, 0x1C), Ink = Color.FromArgb(0xE2, 0xE9, 0xDF),
+            Dim = Color.FromArgb(0x8E, 0x97, 0x8F),
+            Faint = Color.FromArgb(0x4C, 0x54, 0x4E),
+            Soft = Color.FromArgb(0x29, 0x2F, 0x2B),
+            Focus = Signal,
+            Dark = true,
+        };
+
+        /// <summary>The user's high-contrast colours, read fresh each time.</summary>
+        public static Palette HighContrast()
+        {
+            return new Palette
+            {
+                Bg = SystemColors.Window, Ink = SystemColors.WindowText,
+                Dim = SystemColors.WindowText,          // no "softer" grey: it must stay readable
+                Faint = SystemColors.GrayText,
+                Soft = SystemColors.Window,             // no hover fill: text on it must keep the theme's contrast
+                Focus = SystemColors.Highlight,
+                System = true,
+            };
+        }
+    }
+
+    // The look of the windows: sage paper, ink hairlines, rounded outline cards, pill toggles.
+    static class Theme
+    {
+        public static readonly Color Sage = Palette.Sage;
+        public static readonly Color SageInk = Palette.SageInk;
+        public static readonly Color Signal = Palette.Signal;
+
+        // Window colours of the current palette (Refresh); light until then.
+        public static Color Bg = Palette.Light.Bg;
+        public static Color Ink = Palette.Light.Ink;
+        public static Color Dim = Palette.Light.Dim;        // secondary text
+        public static Color Faint = Palette.Light.Faint;    // ring track, disabled
+        public static Color Soft = Palette.Light.Soft;      // hover and "recording" fill
+        public static Color Focus = Palette.Light.Focus;    // keyboard focus ring
+        public static bool Dark { get; private set; }
+        public static bool HighContrast { get; private set; }
+
+        public static ThemeMode Mode;
+
+        /// <summary>Picks the palette: Windows high contrast first, then the chosen one or the Windows
+        /// setting "Choose your app mode". Returns true if any colour changed.</summary>
+        public static bool Refresh()
+        {
+            Palette p = SystemInformation.HighContrast ? Palette.HighContrast()
+                      : Mode == ThemeMode.Dark || (Mode == ThemeMode.System && AppsUseDarkTheme()) ? Palette.DarkPalette
+                      : Palette.Light;
+            bool changed = p.Bg != Bg || p.Ink != Ink || p.Dim != Dim || p.Faint != Faint || p.Soft != Soft
+                           || p.Focus != Focus || p.Dark != Dark || p.System != HighContrast;
+            Apply(p);
+            return changed;
         }
 
-        public static void Apply(bool dark)
+        public static void Apply(Palette p)
         {
-            Dark = dark;
-            if (Dark)
-            {
-                Bg = Color.FromArgb(0x1B, 0x1F, 0x1C);
-                Ink = Color.FromArgb(0xE2, 0xE9, 0xDF);
-                Dim = Color.FromArgb(0x8E, 0x97, 0x8F);
-                Faint = Color.FromArgb(0x4C, 0x54, 0x4E);
-                Soft = Color.FromArgb(0x29, 0x2F, 0x2B);
-            }
-            else
-            {
-                Bg = Sage;
-                Ink = SageInk;
-                Dim = Color.FromArgb(0x5E, 0x66, 0x60);
-                Faint = Color.FromArgb(0xA9, 0xB2, 0xA6);
-                Soft = Color.FromArgb(0xD7, 0xE0, 0xD3);
-            }
+            Bg = p.Bg; Ink = p.Ink; Dim = p.Dim; Faint = p.Faint; Soft = p.Soft; Focus = p.Focus;
+            Dark = p.Dark;
+            HighContrast = p.System;
         }
 
         static bool AppsUseDarkTheme()
+        {
+            return PersonalizeFlag("AppsUseLightTheme") == 0;
+        }
+
+        /// <summary>Taskbar colour (the tray icon follows it), from "Choose your Windows mode".</summary>
+        public static bool TaskbarIsLight()
+        {
+            return PersonalizeFlag("SystemUsesLightTheme") == 1;
+        }
+
+        static int PersonalizeFlag(string name)
         {
             try
             {
                 using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
                 {
-                    object v = key == null ? null : key.GetValue("AppsUseLightTheme");
-                    return v is int && (int)v == 0;
+                    object v = key == null ? null : key.GetValue(name);
+                    return v is int ? (int)v : -1;
                 }
             }
             catch
             {
-                return false;
+                return -1;
             }
         }
-        public static readonly Color Signal = Color.FromArgb(0xD4, 0x46, 0x2C);   // keyboard focus
 
         /// <summary>Screen pixels per logical pixel; set by the window being built.</summary>
         public static float K = 1f;
@@ -190,7 +244,7 @@ namespace MuteMyMic
 
         public static void DrawFocus(Graphics g, RectangleF r, float radius)
         {
-            using (var pen = new Pen(Signal, Math.Max(1.5f, 1.5f * K)))
+            using (var pen = new Pen(Focus, Math.Max(1.5f, 1.5f * K)))
             using (var path = Round(r, radius))
                 g.DrawPath(pen, path);
         }
@@ -204,7 +258,7 @@ namespace MuteMyMic
         // Windows 11 lets an app colour its title bar; older Windows ignores this and keeps its own.
         public static void StyleWindow(Form f)
         {
-            if (!f.IsHandleCreated) return;
+            if (!f.IsHandleCreated || HighContrast) return;   // high contrast: Windows draws the title bar itself
             try
             {
                 int dark = Dark ? 1 : 0;

@@ -61,24 +61,35 @@ namespace MuteMyMic
             }
 
             // The same key with every extra modifier combination, unless another binding uses that exact
-            // combination. Failures here are not reported: the plain hotkey already works.
+            // combination. When two bindings could claim one combination (F9 and Shift+F9 both reach
+            // Ctrl+Shift+F9), the one with more of its own modifiers held wins — the same rule as for
+            // mouse buttons. Failures here are not reported: the plain hotkey already works.
             if (anyModifiers)
             {
                 var exact = new HashSet<Keys>();
                 foreach (var b in list) exact.Add(b.Value);
                 Keys[] extras = { Keys.Shift, Keys.Control, Keys.Alt, Keys.Shift | Keys.Control, Keys.Shift | Keys.Alt,
                                   Keys.Control | Keys.Alt, Keys.Shift | Keys.Control | Keys.Alt };
+                var owner = new Dictionary<Keys, KeyValuePair<MicAction, int>>();   // combo -> (action, its modifier count)
                 foreach (var b in list)
                 {
                     if (b.Value == Keys.None || Settings.IsMouseButton(b.Value & Keys.KeyCode)) continue;
-                    for (int i = 0; i < extras.Length; i++)
+                    int count = ModifierCount(b.Value);
+                    foreach (Keys extra in extras)
                     {
-                        if ((b.Value & extras[i]) != 0) continue;
-                        Keys combo = b.Value | extras[i];
+                        if ((b.Value & extra) != 0) continue;
+                        Keys combo = b.Value | extra;
                         if (exact.Contains(combo)) continue;
-                        int id = (int)b.Key * 16 + i + 1;
-                        if (Register(id, combo)) keyIds[id] = b.Key;
+                        KeyValuePair<MicAction, int> current;
+                        if (!owner.TryGetValue(combo, out current) || count > current.Value)
+                            owner[combo] = new KeyValuePair<MicAction, int>(b.Key, count);
                     }
+                }
+                int id = 100;   // 1..3 are the plain hotkeys
+                foreach (var kv in owner)
+                {
+                    if (Register(id, kv.Key)) keyIds[id] = kv.Value.Key;
+                    id++;
                 }
             }
 
@@ -107,6 +118,11 @@ namespace MuteMyMic
             }
         }
 
+        internal static int ModifierCount(Keys k)
+        {
+            return ((k & Keys.Shift) != 0 ? 1 : 0) + ((k & Keys.Control) != 0 ? 1 : 0) + ((k & Keys.Alt) != 0 ? 1 : 0);
+        }
+
         bool Register(int id, Keys combo)
         {
             uint mods = MOD_NOREPEAT;
@@ -122,12 +138,17 @@ namespace MuteMyMic
             MicAction bound;
             if (m.Msg == WM_HOTKEY)
                 action = keyIds.TryGetValue(m.WParam.ToInt32(), out bound) ? (int)bound : 0;
-            else if (m.Msg == WM_MOUSE_HOTKEY || m.Msg == WM_COMMAND_ACTION)
+            else if (m.Msg == WM_MOUSE_HOTKEY && m.LParam == MouseToken)   // only from our own hook thread
                 action = m.WParam.ToInt32();
-            if (action >= (int)MicAction.Toggle && action <= (int)MicAction.Unmute && Triggered != null)
+            else if (m.Msg == WM_COMMAND_ACTION)                            // another MuteMyMic.exe
+                action = m.WParam.ToInt32();
+            if (Enum.IsDefined(typeof(MicAction), action) && Triggered != null)
                 Triggered((MicAction)action);
             base.WndProc(ref m);
         }
+
+        /// <summary>Random per run: other programs can post to this window, but cannot fake a mouse hotkey.</summary>
+        internal static readonly IntPtr MouseToken = new IntPtr(new Random().Next(1, int.MaxValue));
 
         /// <summary>Sends an action to the copy of the app that is already running.
         /// Waits up to waitMs for it, in case that copy is still starting.</summary>
@@ -137,11 +158,28 @@ namespace MuteMyMic
             while (true)
             {
                 IntPtr wnd = FindWindowEx(new IntPtr(-3), IntPtr.Zero, null, WindowTitle);
-                if (wnd != IntPtr.Zero && PostMessage(wnd, WM_COMMAND_ACTION, new IntPtr((int)action), IntPtr.Zero))
+                if (wnd != IntPtr.Zero && IsOurs(wnd) && PostMessage(wnd, WM_COMMAND_ACTION, new IntPtr((int)action), IntPtr.Zero))
                     return true;
                 if (waited >= waitMs) return false;
                 Thread.Sleep(100);
                 waited += 100;
+            }
+        }
+
+        // The window with our title must belong to a MuteMyMic process, not to a program that took the name.
+        static bool IsOurs(IntPtr wnd)
+        {
+            try
+            {
+                uint pid;
+                GetWindowThreadProcessId(wnd, out pid);
+                using (var other = System.Diagnostics.Process.GetProcessById((int)pid))
+                using (var self = System.Diagnostics.Process.GetCurrentProcess())
+                    return string.Equals(other.ProcessName, self.ProcessName, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -150,6 +188,9 @@ namespace MuteMyMic
             UnregisterAll();
             DestroyHandle();
         }
+
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -172,7 +213,8 @@ namespace MuteMyMic
         readonly Dictionary<Keys, MicAction> bindings;  // read-only after construction
         readonly bool anyModifiers;
         Thread thread;
-        uint threadId;
+        volatile uint threadId;                         // set once the thread has a message queue
+        volatile bool cancelled;                        // Dispose was called (maybe before the hook was even set)
         IntPtr hook;
         LowLevelMouseProc proc;                         // field: keeps the delegate alive for native code
         Keys swallowUpOf = Keys.None;                   // touched only on the hook thread
@@ -187,29 +229,33 @@ namespace MuteMyMic
         public bool Start()
         {
             bool ok = false;
-            using (var ready = new ManualResetEvent(false))
+            var ready = new ManualResetEvent(false);
+            int owners = 2;   // this method + the thread; the last one to let go closes the event
+            thread = new Thread(() =>
             {
-                thread = new Thread(() =>
-                {
-                    threadId = GetCurrentThreadId();
-                    proc = HookProc;
-                    hook = SetWindowsHookEx(WH_MOUSE_LL, proc, GetModuleHandle(null), 0);
-                    ok = hook != IntPtr.Zero;
-                    ready.Set();
-                    if (!ok) return;
+                MSG msg;
+                PeekMessage(out msg, IntPtr.Zero, 0, 0, 0);   // creates the message queue, so WM_QUIT can't be lost
+                threadId = GetCurrentThreadId();
+                proc = HookProc;
+                hook = SetWindowsHookEx(WH_MOUSE_LL, proc, GetModuleHandle(null), 0);
+                ok = hook != IntPtr.Zero;
+                ready.Set();
+                if (Interlocked.Decrement(ref owners) == 0) ready.Close();   // Start already gave up waiting
+                if (!ok) return;
 
-                    MSG msg;
+                // Dispose before this point (e.g. Start timed out): never keep a hook nobody owns.
+                if (!cancelled)
                     while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { } // hook callbacks run inside GetMessage
-                    UnhookWindowsHookEx(hook);
-                    hook = IntPtr.Zero;
-                });
-                thread.IsBackground = true;
-                thread.Name = "MuteMyMic mouse hook";
-                thread.Priority = ThreadPriority.AboveNormal; // input latency matters more than anything else here
-                thread.Start();
-                ready.WaitOne(3000);
-            }
-            return ok;
+                UnhookWindowsHookEx(hook);
+                hook = IntPtr.Zero;
+            });
+            thread.IsBackground = true;
+            thread.Name = "MuteMyMic mouse hook";
+            thread.Priority = ThreadPriority.AboveNormal; // input latency matters more than anything else here
+            thread.Start();
+            bool inTime = ready.WaitOne(3000);
+            if (Interlocked.Decrement(ref owners) == 0) ready.Close();
+            return inTime && ok;
         }
 
         IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam)
@@ -236,7 +282,7 @@ namespace MuteMyMic
                     if (down && Find(button, CurrentModifiers(), out action))
                     {
                         // Do the work on the UI thread after returning: hooks must be instant.
-                        HotkeyManager.PostMessage(target, HotkeyManager.WM_MOUSE_HOTKEY, new IntPtr((int)action), IntPtr.Zero);
+                        HotkeyManager.PostMessage(target, HotkeyManager.WM_MOUSE_HOTKEY, new IntPtr((int)action), HotkeyManager.MouseToken);
                         swallowUpOf = button;
                         return new IntPtr(1);
                     }
@@ -262,7 +308,7 @@ namespace MuteMyMic
                 if ((b.Key & Keys.KeyCode) != button) continue;
                 Keys mods = b.Key & Keys.Modifiers;
                 if ((mods & ~held) != 0) continue;
-                int count = ((mods & Keys.Shift) != 0 ? 1 : 0) + ((mods & Keys.Control) != 0 ? 1 : 0) + ((mods & Keys.Alt) != 0 ? 1 : 0);
+                int count = HotkeyManager.ModifierCount(mods);
                 if (count > bestCount) { best = b.Key; bestCount = count; }
             }
             return bestCount >= 0 && bindings.TryGetValue(best, out action);
@@ -281,6 +327,7 @@ namespace MuteMyMic
         public void Dispose()
         {
             if (thread == null) return;
+            cancelled = true;   // a thread that has not reached its loop yet unhooks and ends by itself
             if (threadId != 0) PostThreadMessage(threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             thread.Join(1000);
             thread = null;
@@ -306,6 +353,8 @@ namespace MuteMyMic
         static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")]
         static extern int GetMessage(out MSG msg, IntPtr hWnd, uint min, uint max);
+        [DllImport("user32.dll")]
+        static extern bool PeekMessage(out MSG msg, IntPtr hWnd, uint min, uint max, uint remove);
         [DllImport("user32.dll")]
         static extern bool PostThreadMessage(uint threadId, int msg, IntPtr wParam, IntPtr lParam);
         [DllImport("kernel32.dll")]

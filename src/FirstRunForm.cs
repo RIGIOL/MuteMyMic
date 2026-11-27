@@ -6,12 +6,11 @@ using System.Windows.Forms;
 namespace MuteMyMic
 {
     // Shown once, on the very first start: language and autostart.
-    class FirstRunForm : Form
+    class FirstRunForm : ThemedForm
     {
         public string Language;
         public bool Autostart;
 
-        readonly List<Font> fonts = new List<Font>();
         readonly Font fTitle, fBody, fSmall;
         TextLabel welcome, chooseLabel, laterLabel;
         OptionRow autostartRow;
@@ -20,18 +19,15 @@ namespace MuteMyMic
         readonly Card frame;
         readonly int width;
 
-        public FirstRunForm()
+        public FirstRunForm() : base(true)
         {
             Language = L.SystemLanguage();
             L.Set(Language);
-            using (var g = CreateGraphics()) Theme.K = g.DpiX / 96f;
 
             Text = "Mute my Mic";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Bg;
-            Icon = IconPainter.ToIcon(IconPainter.DrawAppIcon(32));
 
             // Fixed fonts: the language list is shown in every script, so no CJK switch here.
             fTitle = Keep(Theme.Display(17f));
@@ -63,12 +59,6 @@ namespace MuteMyMic
             frame.Controls.Add(langList);
 
             Build();
-        }
-
-        Font Keep(Font f)
-        {
-            fonts.Add(f);
-            return f;
         }
 
         // Lays the window out again in the chosen language.
@@ -137,24 +127,6 @@ namespace MuteMyMic
             var tr = new Rectangle(e.Bounds.X + Theme.Px(12), e.Bounds.Y, e.Bounds.Width - Theme.Px(12), e.Bounds.Height);
             TextRenderer.DrawText(g, L.NativeNames[e.Index], e.Font, tr, selected ? Theme.Bg : Theme.Ink, back,
                                   TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Theme.StyleWindow(this);
-        }
-
-        // The window icon and the fonts are ours to free — after the window is gone.
-        protected override void Dispose(bool disposing)
-        {
-            Icon icon = Icon;
-            base.Dispose(disposing);
-            if (disposing)
-            {
-                if (icon != null) icon.Dispose();
-                foreach (var f in fonts) f.Dispose();
-            }
         }
 
         void Finish()

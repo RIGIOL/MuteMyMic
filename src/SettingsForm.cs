@@ -7,7 +7,7 @@ namespace MuteMyMic
 {
     // Settings window: state line on top, "Hotkeys" and "On-screen icon" cards, then the options
     // and microphones as rows with switches. All controls are owner-drawn (Widgets.cs).
-    class SettingsForm : Form
+    class SettingsForm : ThemedForm
     {
         // Filled in when the user confirms (OK, or "Yes" to "Save the changes?")
         public Settings Result;
@@ -23,7 +23,7 @@ namespace MuteMyMic
 
         readonly Settings working;
         readonly string originalLanguage;
-        readonly int originalThemeMode;
+        readonly ThemeMode originalThemeMode;
         readonly string originalState;
         readonly List<MicInfo> mics;
         readonly List<string> absentExcluded = new List<string>(); // unticked mics that aren't plugged in now
@@ -32,7 +32,6 @@ namespace MuteMyMic
         bool closingViaButton;
         bool built;
 
-        readonly List<Font> fonts = new List<Font>();
         Font fTitle, fState, fBody, fSmall, fCaption, fHead, fValue;
 
         Panel page;
@@ -45,7 +44,7 @@ namespace MuteMyMic
         PillButton exceptButton;
 
         // mics: from AudioService (read on the audio thread, so a hung driver can't freeze this window)
-        public SettingsForm(Settings current, List<MicInfo> mics, bool muted)
+        public SettingsForm(Settings current, List<MicInfo> mics, bool muted) : base(true)
         {
             working = current.Clone();
             originalLanguage = L.Current;
@@ -63,10 +62,7 @@ namespace MuteMyMic
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Bg;
             AutoScroll = true;
-            using (var g = CreateGraphics()) Theme.K = g.DpiX / 96f;
-            Icon = IconPainter.ToIcon(IconPainter.DrawAppIcon(32));
 
             BuildUi();
         }
@@ -76,24 +72,28 @@ namespace MuteMyMic
             return Theme.Px(logical);
         }
 
+        /// <summary>The palette changed (chosen here, or the Windows theme changed): rebuild in the new colours,
+        /// keeping what was ticked and where the keyboard focus was.</summary>
+        public void RebuildForTheme()
+        {
+            SyncMics();
+            BackColor = Theme.Bg;
+            Theme.StyleWindow(this);
+            BuildUi();
+        }
+
         /// <summary>The app reports the current microphone state.</summary>
         public void SetMuted(bool value)
         {
             muted = value;
-            if (status != null)
-            {
-                status.Muted = value;
-                status.StateText = L.Get(value ? "st.muted" : "st.live");
-                status.Invalidate();
-            }
+            if (status != null) status.SetMuted(value);
         }
 
         // ---------------------------------------------------------------- UI
 
         Font F(Font f)
         {
-            fonts.Add(f);
-            return f;
+            return Keep(f);
         }
 
         void MakeFonts()
@@ -210,17 +210,16 @@ namespace MuteMyMic
             rows.Add(auto);
 
             // Appearance: the window is rebuilt at once in the chosen colours.
-            var theme = new Segmented(new[] { L.Get("theme.system"), L.Get("theme.light"), L.Get("theme.dark") }, working.ThemeMode, fCaption)
+            var theme = new Segmented(new[] { L.Get("theme.system"), L.Get("theme.light"), L.Get("theme.dark") }, (int)working.ThemeMode, fCaption)
             {
                 Width = inner * 2 / 3,
             };
             theme.Changed += i =>
             {
-                SyncMics();
-                working.ThemeMode = i;
-                Theme.Mode = i;
+                working.ThemeMode = (ThemeMode)i;
+                Theme.Mode = (ThemeMode)i;
                 Theme.Refresh();
-                BeginInvoke(new Action(() => { BackColor = Theme.Bg; Theme.StyleWindow(this); BuildUi(); }));
+                BeginInvoke(new Action(RebuildForTheme));
             };
             rows.Add(new OptionRow(L.Get("set.theme"), theme, fBody));
             y = PlaceRows(rows, y, pad, inner);
@@ -323,27 +322,20 @@ namespace MuteMyMic
             var head = new TextLabel(Upper(L.Get("set.grp_hotkeys")), fHead, Theme.Ink, w) { Location = new Point(x, y) };
             card.Controls.Add(head);
             y = head.Bottom + Px(8);
-            foreach (var pair in new[]
+            foreach (var info in ActionInfo.All)
             {
-                new KeyValuePair<MicAction, string>(MicAction.Toggle, "set.hk_toggle"),
-                new KeyValuePair<MicAction, string>(MicAction.Mute, "set.hk_mute"),
-                new KeyValuePair<MicAction, string>(MicAction.Unmute, "set.hk_unmute"),
-            })
-            {
-                MicAction action = pair.Key;
-                var cap = new TextLabel(Upper(Caption(L.Get(pair.Value))), fCaption, Theme.Ink, w) { Location = new Point(x, y) };
+                MicAction action = info.Action;
+                var cap = new TextLabel(Upper(Caption(L.Get(info.LangKey))), fCaption, Theme.Ink, w) { Location = new Point(x, y) };
                 card.Controls.Add(cap);
                 y = cap.Bottom + Px(3);
                 var field = new HotkeyField(working.HotkeyFor(action), fValue) { Location = new Point(x - Px(2), y), Width = w + Px(4) };
-                field.AccessibleName = Caption(L.Get(pair.Value));
+                field.AccessibleName = Caption(L.Get(info.LangKey));
                 field.Accept = combo => AcceptHotkey(field, combo);
                 tips.SetToolTip(field, Settings.HotkeyToString(field.Value));
                 field.Changed += () =>
                 {
                     tips.SetToolTip(field, Settings.HotkeyToString(field.Value));
-                    if (action == MicAction.Mute) working.HotkeyMute = field.Value;
-                    else if (action == MicAction.Unmute) working.HotkeyUnmute = field.Value;
-                    else working.Hotkey = field.Value;
+                    working.SetHotkey(action, field.Value);
                 };
                 hotkeyFields.Add(field);
                 card.Controls.Add(field);
@@ -418,7 +410,11 @@ namespace MuteMyMic
         {
             var names = new List<string>();
             foreach (var m in mics) if (exceptions.Contains(m.Id)) names.Add(ShortName(m.Name));
-            exceptButton.Text = (names.Count == 0 ? L.Get("set.mics_no_except") : string.Join(", ", names)) + "  ▾";
+            string list = names.Count == 0 ? L.Get("set.mics_no_except") : string.Join(", ", names);
+            exceptButton.Text = list + "  ▾";
+            // The button has a fixed width and cuts long lists: the full list in a tooltip and for Narrator.
+            exceptButton.AccessibleDescription = list;
+            if (tips != null) tips.SetToolTip(exceptButton, list);
             exceptButton.Invalidate();
         }
 
@@ -511,21 +507,8 @@ namespace MuteMyMic
 
         protected override void Dispose(bool disposing)
         {
-            Icon icon = Icon;
             base.Dispose(disposing);
-            if (disposing)
-            {
-                if (tips != null) tips.Dispose();
-                if (icon != null) icon.Dispose();
-                foreach (var f in fonts) f.Dispose();
-                fonts.Clear();
-            }
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Theme.StyleWindow(this);
+            if (disposing && tips != null) tips.Dispose();
         }
 
         protected override void OnShown(EventArgs e)

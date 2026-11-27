@@ -21,7 +21,25 @@ namespace MuteMyMic
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Hover = false; Invalidate(); }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); held.Clear(); Invalidate(); }
+
+        // Keys held down right now, so a key that auto-repeats acts once, not ten times a second.
+        readonly HashSet<Keys> held = new HashSet<Keys>();
+
+        /// <summary>Inside OnKeyDown, after base.OnKeyDown: true when this is the auto-repeat of a held key.</summary>
+        protected bool Repeat { get; private set; }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            Repeat = !held.Add(e.KeyCode);
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            held.Remove(e.KeyCode);
+            base.OnKeyUp(e);
+        }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
         // Clicking any control takes the focus, so a hotkey field that was waiting for a key stops waiting.
@@ -154,7 +172,7 @@ namespace MuteMyMic
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Space) Checked = !Checked;
+            if (e.KeyCode == Keys.Space && !Repeat) Checked = !Checked;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -223,7 +241,7 @@ namespace MuteMyMic
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Space) PerformClick();
+            if (e.KeyCode == Keys.Space && !Repeat) PerformClick();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -405,9 +423,15 @@ namespace MuteMyMic
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            base.OnKeyDown(e);
+            if (Repeat)
+            {
+                // The Enter that started recording, still held, must not be recorded as the hotkey.
+                e.Handled = e.SuppressKeyPress = true;
+                return;
+            }
             if (!recording)
             {
-                base.OnKeyDown(e);
                 if (e.Modifiers != Keys.None) return;
                 if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
                 {
@@ -504,10 +528,12 @@ namespace MuteMyMic
             using (var path = Theme.Round(r, Px(9)))
             {
                 if (recording || Hover) using (var b = new SolidBrush(Theme.Soft)) g.FillPath(b, path);
-                using (var pen = new Pen(recording ? Theme.Ink : Theme.Faint, s)) g.DrawPath(pen, path);
+                // Idle outline in Dim, not Faint: a border must stand out at least 3:1 from the page.
+                using (var pen = new Pen(recording ? Theme.Ink : Theme.Dim, s)) g.DrawPath(pen, path);
             }
             Color back = recording || Hover ? Theme.Soft : Theme.Bg;
-            string text = partial ?? (recording && Value == Keys.None ? "..." : Settings.HotkeyToString(Value));
+            // While recording the box says so, instead of still showing the old combination.
+            string text = partial ?? (recording ? L.Get("hk.press") : Settings.HotkeyToString(Value));
             Color color = Value == Keys.None && partial == null && !recording ? Theme.Dim : Theme.Ink;
             var tr = new Rectangle(Px(10), 0, Width - Px(10) - (Value != Keys.None ? Px(28) : Px(8)), Height);
             TextRenderer.DrawText(g, text, Font, tr, color, back,
@@ -685,22 +711,36 @@ namespace MuteMyMic
             if (Released != null) Released();
         }
 
-        protected override bool IsInputKey(Keys keyData)
+        static bool IsSliderKey(Keys k)
         {
-            return keyData == Keys.Left || keyData == Keys.Right || base.IsInputKey(keyData);
+            return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down
+                || k == Keys.Home || k == Keys.End || k == Keys.PageUp || k == Keys.PageDown;
         }
 
+        protected override bool IsInputKey(Keys keyData)
+        {
+            return IsSliderKey(keyData) || base.IsInputKey(keyData);
+        }
+
+        // Arrows: 5 %, Page Up / Down: 25 %, Home / End: silent / full — like a standard slider.
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Left) Value -= 5;
-            else if (e.KeyCode == Keys.Right) Value += 5;
+            switch (e.KeyCode)
+            {
+                case Keys.Left: case Keys.Down: Value -= 5; break;
+                case Keys.Right: case Keys.Up: Value += 5; break;
+                case Keys.PageDown: Value -= 25; break;
+                case Keys.PageUp: Value += 25; break;
+                case Keys.Home: Value = 0; break;
+                case Keys.End: Value = 100; break;
+            }
         }
 
         protected override void OnKeyUp(KeyEventArgs e)
         {
             base.OnKeyUp(e);
-            if ((e.KeyCode == Keys.Left || e.KeyCode == Keys.Right) && Released != null) Released();
+            if (IsSliderKey(e.KeyCode) && Released != null) Released();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -754,6 +794,13 @@ namespace MuteMyMic
 
         protected override string AccessibleNameNow { get { return stateText; } }
 
+        /// <summary>Icon and text for the current state, in the current language.</summary>
+        public void SetMuted(bool value)
+        {
+            Muted = value;
+            StateText = L.Get(value ? "st.muted" : "st.live");
+        }
+
         protected override string AccessibleActionName { get { return "Toggle"; } }
         protected override void AccessibleDoAction() { if (ToggleRequested != null) ToggleRequested(); }
 
@@ -780,7 +827,7 @@ namespace MuteMyMic
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Space && ToggleRequested != null) ToggleRequested();
+            if (e.KeyCode == Keys.Space && !Repeat && ToggleRequested != null) ToggleRequested();
         }
 
         protected override void OnPaint(PaintEventArgs e)

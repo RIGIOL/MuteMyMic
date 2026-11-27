@@ -7,22 +7,19 @@ namespace MuteMyMic
 {
     // Small panel that opens from the tray icon (right click): microphone state (click to mute or
     // unmute), Settings and Exit. Closes as soon as it loses focus.
-    class TrayPanel : Form
+    class TrayPanel : ThemedForm
     {
         public event Action ToggleRequested, SettingsRequested, ExitRequested;
 
-        readonly List<Font> fonts = new List<Font>();
         readonly StatusPill status;
 
-        public TrayPanel(bool muted)
+        public TrayPanel(bool muted) : base(false)
         {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
             KeyPreview = true;
-            BackColor = Theme.Bg;
-            using (var g = CreateGraphics()) Theme.K = g.DpiX / 96f;
 
             Font fState = Keep(Theme.Display(11f)), fSmall = Keep(Theme.Mono(8f));
             int pad = Theme.Px(14), width = Theme.Px(340), inner = width - 2 * pad, y = pad;
@@ -55,17 +52,9 @@ namespace MuteMyMic
             ClientSize = new Size(width, y);
         }
 
-        Font Keep(Font f)
-        {
-            fonts.Add(f);
-            return f;
-        }
-
         public void SetMuted(bool muted)
         {
-            status.Muted = muted;
-            status.StateText = L.Get(muted ? "st.muted" : "st.live");
-            status.Invalidate();
+            status.SetMuted(muted);
         }
 
         /// <summary>Opens next to the tray: above the taskbar, centred on the click, inside the screen.</summary>
@@ -96,8 +85,7 @@ namespace MuteMyMic
 
         protected override void OnHandleCreated(EventArgs e)
         {
-            base.OnHandleCreated(e);
-            Theme.StyleWindow(this);
+            base.OnHandleCreated(e);   // colours the window
             Theme.RoundCorners(this);
         }
 
@@ -118,12 +106,6 @@ namespace MuteMyMic
             base.OnPaint(e);
             // Hairline frame for Windows 10, where the window has no rounded border of its own.
             using (var pen = new Pen(Theme.Faint, 1)) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-            if (disposing) foreach (var f in fonts) f.Dispose();
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]

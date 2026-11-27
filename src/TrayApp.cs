@@ -12,7 +12,7 @@ namespace MuteMyMic
     {
         readonly NotifyIcon tray;
         readonly HotkeyManager hotkeys;
-        readonly AudioService audio;
+        AudioService audio;             // replaced if its thread hangs in a driver
         readonly OverlayForm overlay;
         readonly Timer topmostTimer;    // keeps the on-screen icon above other "always on top" windows
         readonly Timer watchdog;        // a user command got no answer from the audio thread in time
@@ -23,8 +23,8 @@ namespace MuteMyMic
         Settings settings;
         SettingsForm settingsForm;
         bool muted;                     // last state reported by AudioService
-        bool mutedByLock;
         int pendingCommands;
+        bool busyShown;                 // the "audio is busy" balloon was shown for the current wait
         bool exitRequested, exiting;
 
 
@@ -45,11 +45,8 @@ namespace MuteMyMic
             overlay.Dragged += p => { if (settingsForm != null) settingsForm.OverlayMoved(p); };
 
             // Created after the first Control, so it captures the WinForms SynchronizationContext.
-            audio = new AudioService(settings.ExcludedMics);
-            audio.StateChanged += OnAudioState;
-            audio.CommandCompleted += OnCommandCompleted;
             // Started with Windows: microphones always on. Manual start: optionally muted.
-            audio.Initialize(autostarted, settings.StartMuted && !autostarted && !command.HasValue);
+            StartAudio(autostarted, settings.StartMuted && !autostarted && !command.HasValue);
 
             hotkeys = new HotkeyManager();
             hotkeys.Triggered += a => Do(a);
@@ -58,11 +55,26 @@ namespace MuteMyMic
             topmostTimer = new Timer { Interval = 3000 };
             topmostTimer.Tick += (s, e) => { if (overlay.Visible) overlay.BringToTop(); };
 
+            // Runs while a user command waits for the audio thread: warns once, and if one piece of
+            // audio work hangs for good (a stuck driver), starts a fresh audio thread instead.
             watchdog = new Timer { Interval = 3000 };
             watchdog.Tick += (s, e) =>
             {
-                watchdog.Stop();
-                Balloon(L.Get("err.audio_busy"), ToolTipIcon.Warning);
+                if (!busyShown)
+                {
+                    busyShown = true;
+                    Balloon(L.Get("err.audio_busy"), ToolTipIcon.Warning);
+                }
+                if (audio.IsStuck(20000))
+                {
+                    Log.Write("Audio thread stuck for over 20 s: starting a new one");
+                    watchdog.Stop();
+                    pendingCommands = 0;
+                    audio.StateChanged -= OnAudioState;
+                    audio.CommandCompleted -= OnCommandCompleted;
+                    audio.Abandon();
+                    StartAudio(false, muted);   // keep the state the user last saw
+                }
             };
 
             // After sleep the audio drivers come back over several seconds: check right away and once more.
@@ -91,15 +103,18 @@ namespace MuteMyMic
                 Balloon(L.F("started", Settings.HotkeyToString(settings.Hotkey)), ToolTipIcon.Info);
         }
 
+        void StartAudio(bool autostarted, bool startMuted)
+        {
+            audio = new AudioService(settings.ExcludedMics);
+            audio.StateChanged += OnAudioState;
+            audio.CommandCompleted += OnCommandCompleted;
+            audio.Initialize(autostarted, startMuted);
+        }
+
         /// <summary>Registers all hotkeys; returns the ones that could not be registered.</summary>
         List<Keys> ApplyHotkeys()
         {
-            return hotkeys.Apply(new[]
-            {
-                new KeyValuePair<MicAction, Keys>(MicAction.Toggle, settings.Hotkey),
-                new KeyValuePair<MicAction, Keys>(MicAction.Mute, settings.HotkeyMute),
-                new KeyValuePair<MicAction, Keys>(MicAction.Unmute, settings.HotkeyUnmute),
-            }, settings.HotkeyAnyModifiers);
+            return hotkeys.Apply(settings.Hotkeys(), settings.HotkeyAnyModifiers);
         }
 
         // Right click on the tray icon: state, Settings, Exit.
@@ -136,11 +151,16 @@ namespace MuteMyMic
             if (--pendingCommands <= 0)
             {
                 pendingCommands = 0;
+                busyShown = false;
                 watchdog.Stop();
             }
             if (result == CommandResult.NoMics)
             {
                 Balloon(L.Get("err.no_mics"), ToolTipIcon.Warning);
+            }
+            else if (result == CommandResult.AllExcluded)
+            {
+                Balloon(L.Get("err.all_excluded"), ToolTipIcon.Warning);
             }
             else if (result == CommandResult.Failed)
             {
@@ -148,7 +168,6 @@ namespace MuteMyMic
             }
             else
             {
-                mutedByLock = false; // the user took over
                 if (settings.PlaySounds) Sounds.Play(nowMuted, settings.SoundVolume);
             }
         }
@@ -157,23 +176,22 @@ namespace MuteMyMic
         {
             if (exiting) return;
             muted = nowMuted;
-            if (!muted) mutedByLock = false;
             UpdateUi();
         }
 
+        // Whether the lock muted (and so the unlock may switch back on) is kept on the audio thread:
+        // its queue keeps lock and unlock in order even when the driver is slow.
         void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
         {
             if (exiting) return;
             if (e.Reason == SessionSwitchReason.SessionLock)
             {
-                if (settings.MuteOnLock && !muted)
-                    audio.MuteForLock(changed => { if (changed) mutedByLock = true; });
+                if (settings.MuteOnLock) audio.MuteForLock();
             }
             else if (e.Reason == SessionSwitchReason.SessionUnlock)
             {
-                // Only undo what the lock did; if the user muted by hand, leave it muted.
-                if (mutedByLock && muted) audio.Do(MicAction.Unmute, false);
-                mutedByLock = false;
+                // Only undoes what the lock did; if the user muted by hand, it stays muted.
+                audio.UnmuteAfterLock();
                 // Only a muted mic needs re-checking: that is the state a waking driver can silently undo.
                 if (muted) AfterWake();
             }
@@ -189,6 +207,9 @@ namespace MuteMyMic
             audio.Reassert();
             wakeTimer.Stop();
             wakeTimer.Start();
+            // Windows silently drops a low-level mouse hook that was slow to answer (easy during wake-up):
+            // install the hotkeys again. Not while the settings window has them released for editing.
+            if (settingsForm == null) ApplyHotkeys();
         }
 
         // Windows remembers the mute state across restarts; switch the mics back on when the
@@ -197,7 +218,7 @@ namespace MuteMyMic
         // the mic would be live while the user believes it is muted.
         void OnSessionEnded(object sender, SessionEndedEventArgs e)
         {
-            audio.UnmuteAllAndWait(3000);
+            audio.UnmuteAllAndWait(3000, false);
         }
 
         // ---------------------------------------------------------------- UI
@@ -208,7 +229,7 @@ namespace MuteMyMic
 
             string tip = "Mute my Mic — " + L.Get(muted ? "tip.muted" : "tip.live");
             if (settings.Hotkey != Keys.None) tip += " (" + Settings.HotkeyToString(settings.Hotkey) + ")";
-            tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip; // NotifyIcon throws above 63 chars
+            tray.Text = FitTooltip(tip);
 
             if (panel != null) panel.SetMuted(muted);
 
@@ -216,6 +237,16 @@ namespace MuteMyMic
 
             // While the settings window is open it drives a live preview instead.
             if (settingsForm == null) ShowOverlayFor(settings, muted);
+        }
+
+        // NotifyIcon throws above 63 characters: cut at a word boundary and mark the cut.
+        static string FitTooltip(string tip)
+        {
+            const int max = 63;
+            if (tip.Length <= max) return tip;
+            int cut = tip.LastIndexOf(' ', max - 1);
+            if (cut < max / 2) cut = max - 1;
+            return tip.Substring(0, cut).TrimEnd(' ', '(', '—') + "…";
         }
 
         void ShowOverlayFor(Settings s, bool visible)
@@ -236,7 +267,7 @@ namespace MuteMyMic
         void MakeTrayIcons()
         {
             int size = SystemInformation.SmallIconSize.Width;
-            Color live = TaskbarIsLight() ? Color.Black : Color.White;
+            Color live = Theme.TaskbarIsLight() ? Color.Black : Color.White;
             Icon oldLive = iconLive, oldMuted = iconMuted;
             iconLive = IconPainter.ToIcon(IconPainter.DrawTray(size, live, false));
             iconMuted = IconPainter.ToIcon(IconPainter.DrawTray(size, IconPainter.TrayMutedColor, true));
@@ -244,28 +275,17 @@ namespace MuteMyMic
             if (oldMuted != null) oldMuted.Dispose();
         }
 
-        static bool TaskbarIsLight()
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
-                {
-                    object v = key == null ? null : key.GetValue("SystemUsesLightTheme");
-                    return v is int && (int)v == 1;
-                }
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
         void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            if (exiting || e.Category != UserPreferenceCategory.General) return;
-            Theme.Refresh();   // light or dark app mode may have changed; windows opened from now on follow it
-            MakeTrayIcons();
+            // General: light / dark mode. Accessibility / Color: high contrast switched on or off.
+            if (exiting || (e.Category != UserPreferenceCategory.General && e.Category != UserPreferenceCategory.Accessibility
+                            && e.Category != UserPreferenceCategory.Color)) return;
+            MakeTrayIcons();   // the taskbar colour has its own switch, so always
             tray.Icon = muted ? iconMuted : iconLive;
+            if (!Theme.Refresh()) return;   // window colours unchanged: nothing to rebuild
+            // Open windows took some colours when they were built: rebuild them in the new palette.
+            if (settingsForm != null) settingsForm.RebuildForTheme();
+            if (panel != null) panel.Close();
         }
 
         void OnDisplayChanged(object sender, EventArgs e)
@@ -287,23 +307,27 @@ namespace MuteMyMic
             List<MicInfo> mics = audio.ListMics(2000);
             // Release the hotkeys so they can be pressed into the settings boxes.
             hotkeys.UnregisterAll();
-            settingsForm = new SettingsForm(settings, mics, muted);
-            settingsForm.ToggleRequested += () => Do(MicAction.Toggle);
-            settingsForm.PreviewChanged += s =>
-            {
-                ShowOverlayFor(s, true);
-                overlay.SetDraggable(true);
-            };
+            List<Keys> busy;
             try
             {
+                settingsForm = new SettingsForm(settings, mics, muted);
+                settingsForm.ToggleRequested += () => Do(MicAction.Toggle);
+                settingsForm.PreviewChanged += s =>
+                {
+                    ShowOverlayFor(s, true);
+                    overlay.SetDraggable(true);
+                };
                 if (settingsForm.ShowDialog() == DialogResult.OK && settingsForm.Result != null)
                     ApplySettings(settingsForm);
             }
             finally
             {
+                // Whatever happened in the window, the hotkeys must work again afterwards.
                 overlay.SetDraggable(false);
-                settingsForm.Dispose();
+                if (settingsForm != null) settingsForm.Dispose();
                 settingsForm = null;
+                L.Set(settings.Language);
+                busy = exitRequested ? new List<Keys>() : ApplyHotkeys();
             }
 
             if (exitRequested)
@@ -312,8 +336,6 @@ namespace MuteMyMic
                 return;
             }
 
-            L.Set(settings.Language);
-            List<Keys> busy = ApplyHotkeys();
             if (busy.Count > 0)
                 MessageBox.Show(L.F("err.hotkey_busy", string.Join(", ", busy.ConvertAll(Settings.HotkeyToString))),
                                 "Mute my Mic", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -370,8 +392,9 @@ namespace MuteMyMic
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             hotkeys.Dispose();
 
-            // Don't leave the microphone dead after the app is gone.
-            if (muted) audio.UnmuteAllAndWait(2000);
+            // Don't leave the microphone dead after the app is gone. Decided on the audio thread,
+            // after any command still in its queue (a hotkey pressed just before Exit) has run.
+            audio.UnmuteAllAndWait(2000, true);
             audio.Dispose();
             Sounds.Shutdown();
 

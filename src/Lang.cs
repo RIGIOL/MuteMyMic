@@ -54,8 +54,12 @@ namespace MuteMyMic
             return string.Format(Get(key), args);
         }
 
+        // One translation per language, in the order of Codes. A missing one in the middle would
+        // silently shift every language after it, so a wrong count is caught at once.
         static void A(string key, params string[] v)
         {
+            if (v.Length != Codes.Length)
+                throw new InvalidOperationException("Lang: \"" + key + "\" has " + v.Length + " texts, expected " + Codes.Length);
             Texts[key] = v;
         }
 
@@ -108,6 +112,18 @@ namespace MuteMyMic
                 "Keine Mikrofone gefunden.", "Aucun micro trouvé.", "No se encontraron micrófonos.",
                 "Nenhum microfone encontrado.", "Nessun microfono trovato.", "Nie znaleziono mikrofonów.",
                 "Mikrofon bulunamadı.", "未找到麦克风。", "マイクが見つかりません。", "마이크를 찾을 수 없습니다.");
+            A("err.all_excluded", "All microphones are in the exceptions, so there is nothing to mute.",
+                "Все микрофоны в исключениях — выключать нечего.", "Усі мікрофони у винятках — вимикати нічого.",
+                "Alle Mikrofone sind Ausnahmen – es gibt nichts stummzuschalten.",
+                "Tous les micros sont dans les exceptions : rien à couper.",
+                "Todos los micrófonos están en las excepciones: no hay nada que silenciar.",
+                "Todos os microfones estão nas exceções: não há nada para silenciar.",
+                "Tutti i microfoni sono nelle eccezioni: non c'è niente da disattivare.",
+                "Wszystkie mikrofony są w wyjątkach – nie ma czego wyciszać.",
+                "Tüm mikrofonlar istisnalarda; kapatılacak bir şey yok.",
+                "所有麦克风都在例外列表中，没有可静音的麦克风。",
+                "すべてのマイクが例外に含まれているため、ミュートするものがありません。",
+                "모든 마이크가 예외에 있어 음소거할 마이크가 없습니다.");
             A("err.audio_busy",
                 "Windows audio is not responding. Try again in a few seconds.",
                 "Звук Windows не отвечает. Попробуйте ещё раз через несколько секунд.",
@@ -381,20 +397,19 @@ namespace MuteMyMic
 
             A("key.none", "(none)", "(не задана)", "(не задано)", "(keine)", "(aucun)", "(ninguna)", "(nenhuma)",
                 "(nessuno)", "(brak)", "(yok)", "（无）", "（なし）", "(없음)");
-            A("key.mouse_middle", "Middle mouse button", "Средняя кнопка мыши", "Середня кнопка миші",
-                "Mittlere Maustaste", "Bouton central de la souris", "Botón central del ratón",
-                "Botão do meio do mouse", "Pulsante centrale del mouse", "Środkowy przycisk myszy",
-                "Farenin orta düğmesi", "鼠标中键", "マウスの中央ボタン", "마우스 가운데 버튼");
-            A("key.mouse_x1", "Mouse side button (Back)", "Боковая кнопка мыши («Назад»)",
-                "Бічна кнопка миші («Назад»)", "Maus-Seitentaste (Zurück)", "Bouton latéral de la souris (Précédent)",
-                "Botón lateral del ratón (Atrás)", "Botão lateral do mouse (Voltar)",
-                "Pulsante laterale del mouse (Indietro)", "Boczny przycisk myszy (Wstecz)",
-                "Fare yan düğmesi (Geri)", "鼠标侧键（后退）", "マウスのサイドボタン（戻る）", "마우스 측면 버튼(뒤로)");
-            A("key.mouse_x2", "Mouse side button (Forward)", "Боковая кнопка мыши («Вперёд»)",
-                "Бічна кнопка миші («Вперед»)", "Maus-Seitentaste (Vorwärts)", "Bouton latéral de la souris (Suivant)",
-                "Botón lateral del ratón (Adelante)", "Botão lateral do mouse (Avançar)",
-                "Pulsante laterale del mouse (Avanti)", "Boczny przycisk myszy (Dalej)",
-                "Fare yan düğmesi (İleri)", "鼠标侧键（前进）", "マウスのサイドボタン（進む）", "마우스 측면 버튼(앞으로)");
+            // Short on purpose: they must fit in the hotkey box and the tray tooltip.
+            A("key.mouse_middle", "Mouse: middle", "Мышь: средняя", "Миша: середня", "Maus: Mitte",
+                "Souris : milieu", "Ratón: central", "Mouse: meio", "Mouse: centrale", "Mysz: środkowy",
+                "Fare: orta", "鼠标中键", "マウス中ボタン", "마우스 가운데");
+            A("key.mouse_x1", "Mouse: Back", "Мышь: «Назад»", "Миша: «Назад»", "Maus: Zurück",
+                "Souris : Précédent", "Ratón: Atrás", "Mouse: Voltar", "Mouse: Indietro", "Mysz: Wstecz",
+                "Fare: Geri", "鼠标后退键", "マウス「戻る」", "마우스 뒤로");
+            A("key.mouse_x2", "Mouse: Forward", "Мышь: «Вперёд»", "Миша: «Вперед»", "Maus: Vorwärts",
+                "Souris : Suivant", "Ratón: Adelante", "Mouse: Avançar", "Mouse: Avanti", "Mysz: Dalej",
+                "Fare: İleri", "鼠标前进键", "マウス「進む」", "마우스 앞으로");
+            A("hk.press", "Press a key…", "Нажмите клавишу…", "Натисніть клавішу…", "Taste drücken…",
+                "Appuyez sur une touche…", "Pulse una tecla…", "Pressione uma tecla…", "Premi un tasto…",
+                "Naciśnij klawisz…", "Bir tuşa basın…", "请按键…", "キーを押してください…", "키를 누르세요…");
 
             A("warn.typing_key",
                 "This key is used for typing. Add Ctrl, Alt or Shift, or choose a separate key (F1–F24, Pause, Scroll Lock, Insert) or a mouse button.",

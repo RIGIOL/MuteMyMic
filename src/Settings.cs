@@ -11,6 +11,22 @@ namespace MuteMyMic
     // What a hotkey or a command-line switch does. The numbers double as hotkey ids.
     enum MicAction { Toggle = 1, Mute = 2, Unmute = 3 }
 
+    /// <summary>Everything that differs between the actions, in one place: settings.ini key,
+    /// label in the settings window, command-line switch. A new action is one line here plus
+    /// its field and case in Settings.HotkeyFor / SetHotkey (which refuse unknown actions loudly).</summary>
+    sealed class ActionInfo
+    {
+        public MicAction Action;
+        public string IniKey, LangKey, CliArg;
+
+        public static readonly ActionInfo[] All =
+        {
+            new ActionInfo { Action = MicAction.Toggle, IniKey = "Hotkey",       LangKey = "set.hk_toggle", CliArg = "--toggle" },
+            new ActionInfo { Action = MicAction.Mute,   IniKey = "HotkeyMute",   LangKey = "set.hk_mute",   CliArg = "--mute" },
+            new ActionInfo { Action = MicAction.Unmute, IniKey = "HotkeyUnmute", LangKey = "set.hk_unmute", CliArg = "--unmute" },
+        };
+    }
+
     // User settings, stored as a small key=value file in %APPDATA%\MuteMyMic\settings.ini
     class Settings
     {
@@ -29,12 +45,37 @@ namespace MuteMyMic
         public bool MuteOnLock = false;
         public bool StartMuted = false;         // only for manual starts, never when started with Windows
         public bool HotkeyAnyModifiers = true;  // hotkeys also work while Shift / Ctrl / Alt are held (games)
-        public int ThemeMode = 0;               // 0 = like Windows, 1 = light, 2 = dark
+        public ThemeMode ThemeMode = ThemeMode.System;
         public List<string> ExcludedMics = new List<string>();  // device ids the user unticked
 
         public Keys HotkeyFor(MicAction action)
         {
-            return action == MicAction.Mute ? HotkeyMute : action == MicAction.Unmute ? HotkeyUnmute : Hotkey;
+            switch (action)
+            {
+                case MicAction.Toggle: return Hotkey;
+                case MicAction.Mute: return HotkeyMute;
+                case MicAction.Unmute: return HotkeyUnmute;
+                default: throw new ArgumentOutOfRangeException("action", action, "No hotkey field for this action");
+            }
+        }
+
+        public void SetHotkey(MicAction action, Keys keys)
+        {
+            switch (action)
+            {
+                case MicAction.Toggle: Hotkey = keys; break;
+                case MicAction.Mute: HotkeyMute = keys; break;
+                case MicAction.Unmute: HotkeyUnmute = keys; break;
+                default: throw new ArgumentOutOfRangeException("action", action, "No hotkey field for this action");
+            }
+        }
+
+        /// <summary>Every action with its hotkey, for registering them.</summary>
+        public List<KeyValuePair<MicAction, Keys>> Hotkeys()
+        {
+            var list = new List<KeyValuePair<MicAction, Keys>>();
+            foreach (var a in ActionInfo.All) list.Add(new KeyValuePair<MicAction, Keys>(a.Action, HotkeyFor(a.Action)));
+            return list;
         }
 
         static string FilePath
@@ -90,9 +131,8 @@ namespace MuteMyMic
                 string v;
                 int n;
                 if (values.TryGetValue("Language", out v) && L.IndexOf(v) >= 0) s.Language = v;
-                if (values.TryGetValue("Hotkey", out v) && int.TryParse(v, out n) && IsValidHotkey((Keys)n)) s.Hotkey = (Keys)n;
-                if (values.TryGetValue("HotkeyMute", out v) && int.TryParse(v, out n) && IsValidHotkey((Keys)n)) s.HotkeyMute = (Keys)n;
-                if (values.TryGetValue("HotkeyUnmute", out v) && int.TryParse(v, out n) && IsValidHotkey((Keys)n)) s.HotkeyUnmute = (Keys)n;
+                foreach (var a in ActionInfo.All)
+                    if (values.TryGetValue(a.IniKey, out v) && int.TryParse(v, out n) && IsValidHotkey((Keys)n)) s.SetHotkey(a.Action, (Keys)n);
                 if (values.TryGetValue("PlaySounds", out v)) s.PlaySounds = v != "0";
                 if (values.TryGetValue("SoundVolume", out v) && int.TryParse(v, out n) && n >= 0 && n <= 100) s.SoundVolume = n;
                 if (values.TryGetValue("ShowOverlay", out v)) s.ShowOverlay = v != "0";
@@ -107,7 +147,8 @@ namespace MuteMyMic
                 if (values.TryGetValue("MuteOnLock", out v)) s.MuteOnLock = v == "1";
                 if (values.TryGetValue("StartMuted", out v)) s.StartMuted = v == "1";
                 if (values.TryGetValue("HotkeyAnyModifiers", out v)) s.HotkeyAnyModifiers = v != "0";
-                if (values.TryGetValue("ThemeMode", out v) && int.TryParse(v, out n) && n >= 0 && n <= 2) s.ThemeMode = n;
+                if (values.TryGetValue("ThemeMode", out v) && int.TryParse(v, out n) && Enum.IsDefined(typeof(ThemeMode), n))
+                    s.ThemeMode = (ThemeMode)n;
                 if (values.TryGetValue("ExcludedMics", out v))
                     foreach (var id in v.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
                         s.ExcludedMics.Add(id);
@@ -124,12 +165,10 @@ namespace MuteMyMic
 
         public string Serialize()
         {
-            return string.Join("\r\n", new[]
+            var lines = new List<string> { "Language=" + Language };
+            foreach (var a in ActionInfo.All) lines.Add(a.IniKey + "=" + (int)HotkeyFor(a.Action));
+            lines.AddRange(new[]
             {
-                "Language=" + Language,
-                "Hotkey=" + (int)Hotkey,
-                "HotkeyMute=" + (int)HotkeyMute,
-                "HotkeyUnmute=" + (int)HotkeyUnmute,
                 "PlaySounds=" + (PlaySounds ? "1" : "0"),
                 "SoundVolume=" + SoundVolume,
                 "ShowOverlay=" + (ShowOverlay ? "1" : "0"),
@@ -141,9 +180,10 @@ namespace MuteMyMic
                 "MuteOnLock=" + (MuteOnLock ? "1" : "0"),
                 "StartMuted=" + (StartMuted ? "1" : "0"),
                 "HotkeyAnyModifiers=" + (HotkeyAnyModifiers ? "1" : "0"),
-                "ThemeMode=" + ThemeMode,
+                "ThemeMode=" + (int)ThemeMode,
                 "ExcludedMics=" + string.Join("|", ExcludedMics),
             });
+            return string.Join("\r\n", lines);
         }
 
         // Written to a temporary file first and then swapped in, so a crash or power loss
@@ -244,7 +284,8 @@ namespace MuteMyMic
             }
         }
 
-        // If the exe was moved, point the autostart entry at the new location.
+        // If the exe was moved, point the autostart entry at the new location. Only when the old file
+        // is really gone: a copy run once from Downloads or a USB stick must not take over the entry.
         public static void RefreshPath()
         {
             try
@@ -253,10 +294,26 @@ namespace MuteMyMic
                 {
                     if (key == null) return;
                     var current = key.GetValue(ValueName) as string;
-                    if (current != null && current != Command) key.SetValue(ValueName, Command);
+                    if (current == null || current == Command) return;
+                    string oldExe = ExePart(current);
+                    if (oldExe != null && File.Exists(oldExe)) return;
+                    key.SetValue(ValueName, Command);
                 }
             }
-            catch { }
+            catch (Exception ex) { Log.Write(ex); }
+        }
+
+        // "\"C:\path\MuteMyMic.exe\" --autostart" -> C:\path\MuteMyMic.exe
+        static string ExePart(string command)
+        {
+            command = command.Trim();
+            if (command.StartsWith("\""))
+            {
+                int end = command.IndexOf('"', 1);
+                return end > 1 ? command.Substring(1, end - 1) : null;
+            }
+            int space = command.IndexOf(' ');
+            return space > 0 ? command.Substring(0, space) : command;
         }
     }
 }
