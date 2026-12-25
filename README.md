@@ -72,7 +72,7 @@ Nothing to install — it uses the C# compiler that ships with .NET Framework 4.
 build.bat
 ```
 
-The result is `bin\MuteMyMic.exe`.
+The result is `bin\MuteMyMic.exe`. `test.bat` runs the tests (about half a minute): they use simulated microphones and an invisible desktop, so your real microphone, settings and windows are not touched.
 
 ---
 
@@ -117,7 +117,7 @@ The result is `bin\MuteMyMic.exe`.
 
 ### Сборка из исходников
 
-Ничего устанавливать не нужно — используется компилятор C#, встроенный в .NET Framework 4.8: запустите `build.bat`, готовый файл — `bin\MuteMyMic.exe`.
+Ничего устанавливать не нужно — используется компилятор C#, встроенный в .NET Framework 4.8: запустите `build.bat`, готовый файл — `bin\MuteMyMic.exe`. `test.bat` запускает тесты (около полуминуты): в них поддельные микрофоны и невидимый рабочий стол, поэтому ваш микрофон, настройки и окна они не трогают.
 
 ## License
 
