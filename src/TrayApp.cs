@@ -25,8 +25,7 @@ namespace MuteMyMic
         bool muted;                     // last state reported by AudioService
         int pendingCommands;
         bool busyShown;                 // the "audio is busy" balloon was shown for the current wait
-        bool exitRequested, exiting;
-
+        bool exiting;
 
         public TrayApp(Settings loaded, bool firstRun, bool autostarted, MicAction? command)
         {
@@ -70,6 +69,7 @@ namespace MuteMyMic
                     Log.Write("Audio thread stuck for over 20 s: starting a new one");
                     watchdog.Stop();
                     pendingCommands = 0;
+                    busyShown = false;          // the new thread may get stuck as well: warn again then
                     audio.StateChanged -= OnAudioState;
                     audio.CommandCompleted -= OnCommandCompleted;
                     audio.Abandon();
@@ -142,10 +142,10 @@ namespace MuteMyMic
             pendingCommands++;
             watchdog.Stop();
             watchdog.Start();
-            audio.Do(action, true);
+            audio.Do(action);
         }
 
-        void OnCommandCompleted(MicAction action, CommandResult result, bool nowMuted, string error)
+        void OnCommandCompleted(CommandResult result, bool nowMuted, string error)
         {
             if (exiting) return;
             if (--pendingCommands <= 0)
@@ -192,8 +192,12 @@ namespace MuteMyMic
             {
                 // Only undoes what the lock did; if the user muted by hand, it stays muted.
                 audio.UnmuteAfterLock();
-                // Only a muted mic needs re-checking: that is the state a waking driver can silently undo.
-                if (muted) AfterWake();
+                // Only a muted mic needs re-checking: that is the state a driver can silently undo.
+                if (muted)
+                {
+                    audio.Recheck();
+                    ReinstallHotkeys();
+                }
             }
         }
 
@@ -207,8 +211,13 @@ namespace MuteMyMic
             audio.Reassert();
             wakeTimer.Stop();
             wakeTimer.Start();
-            // Windows silently drops a low-level mouse hook that was slow to answer (easy during wake-up):
-            // install the hotkeys again. Not while the settings window has them released for editing.
+            ReinstallHotkeys();
+        }
+
+        // Windows silently drops a low-level mouse hook that was slow to answer (easy during wake-up):
+        // install the hotkeys again. Not while the settings window has them released for editing.
+        void ReinstallHotkeys()
+        {
             if (settingsForm == null) ApplyHotkeys();
         }
 
@@ -327,13 +336,7 @@ namespace MuteMyMic
                 if (settingsForm != null) settingsForm.Dispose();
                 settingsForm = null;
                 L.Set(settings.Language);
-                busy = exitRequested ? new List<Keys>() : ApplyHotkeys();
-            }
-
-            if (exitRequested)
-            {
-                ExitApp();   // "Exit" was clicked while the settings window was open
-                return;
+                busy = ApplyHotkeys();
             }
 
             if (busy.Count > 0)
@@ -372,13 +375,6 @@ namespace MuteMyMic
         void ExitApp()
         {
             if (exiting) return;
-            if (settingsForm != null)
-            {
-                // Close the dialog first; OpenSettings finishes the exit when ShowDialog returns.
-                exitRequested = true;
-                settingsForm.Close();
-                return;
-            }
             exiting = true;
 
             if (panel != null) panel.Close();

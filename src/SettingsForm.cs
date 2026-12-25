@@ -369,6 +369,7 @@ namespace MuteMyMic
             y = picker.Bottom + Px(6);
 
             cornerLabel = new TextLabel("", fCaption, Theme.Ink, w) { Location = new Point(x, y) };
+            cornerLabel.Height = CornerTextHeight(w, MonitorNumber());
             UpdateCornerLabel();
             card.Controls.Add(cornerLabel);
             y = cornerLabel.Bottom + Px(8);
@@ -393,17 +394,34 @@ namespace MuteMyMic
         void UpdateCornerLabel()
         {
             if (cornerLabel == null) return;
-            string corner = working.Corner == Corner.Custom ? L.Get("corner.custom")
-                          : L.Get(new[] { "corner.tl", "corner.tr", "corner.bl", "corner.br" }[(int)working.Corner]);
-            Screen[] all = Screen.AllScreens;
-            if (all.Length > 1)
-            {
-                string name = OverlayForm.FindScreen(working.OverlayScreen).DeviceName;
-                int n = Array.FindIndex(all, sc => sc.DeviceName == name) + 1;
-                corner = Caption(L.Get("set.monitor")) + " " + n + " · " + corner;
-            }
-            cornerLabel.Text = corner;
+            cornerLabel.Text = CornerText(working.Corner, MonitorNumber());
             cornerLabel.Invalidate();
+        }
+
+        // The chosen monitor's number as shown to the user, 0 when there is only one.
+        int MonitorNumber()
+        {
+            Screen[] all = Screen.AllScreens;
+            if (all.Length < 2) return 0;
+            string name = OverlayForm.FindScreen(working.OverlayScreen).DeviceName;
+            return Array.FindIndex(all, sc => sc.DeviceName == name) + 1;
+        }
+
+        static string CornerText(Corner corner, int monitor)
+        {
+            string text = corner == Corner.Custom ? L.Get("corner.custom")
+                        : L.Get(new[] { "corner.tl", "corner.tr", "corner.bl", "corner.br" }[(int)corner]);
+            return monitor > 0 ? Caption(L.Get("set.monitor")) + " " + monitor + " · " + text : text;
+        }
+
+        // Room for the longest choice, which takes two lines in some languages: the text changes while the window is open.
+        int CornerTextHeight(int width, int monitor)
+        {
+            int height = 0;
+            foreach (Corner c in Enum.GetValues(typeof(Corner)))
+                height = Math.Max(height, TextRenderer.MeasureText(CornerText(c, monitor), fCaption, new Size(width, 0),
+                                                                   TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height);
+            return height;
         }
 
         void UpdateExceptButton()
@@ -523,15 +541,12 @@ namespace MuteMyMic
         void FitToScreen()
         {
             Rectangle wa = Screen.FromPoint(built ? Location : Cursor.Position).WorkingArea;
-            int max = MaxHeightForTests > 0 ? MaxHeightForTests : wa.Height - Px(40);
+            int max = wa.Height - Px(40);
             int h = Math.Min(page.Height, max);
             int w = page.Width + (page.Height > max ? SystemInformation.VerticalScrollBarWidth : 0);
             ClientSize = new Size(w, h);
             if (built && Bottom > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
         }
-
-        // Lets a test pretend the screen is small.
-        internal static int MaxHeightForTests = 0;
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {

@@ -59,12 +59,12 @@ namespace MuteMyMic
         {
             var bmp = NewBitmap(size);
             using (var g = NewGraphics(bmp))
-                DrawGlyph(g, new RectangleF(0, 0, size, size), color, muted, Color.Transparent, 1.8f);
+                DrawGlyph(g, new RectangleF(0, 0, size, size), color, muted);
             return bmp;
         }
 
         // Glyph geometry is in fractions of the box, so it scales to any size.
-        static void DrawGlyph(Graphics g, RectangleF box, Color color, bool muted, Color gapColor, float gapWidth)
+        static void DrawGlyph(Graphics g, RectangleF box, Color color, bool muted)
         {
             float s = box.Width;
             Func<float, float> X = f => box.X + f * s;
@@ -89,10 +89,10 @@ namespace MuteMyMic
                 if (muted)
                 {
                     PointF a = new PointF(X(0.10f), Y(0.06f)), b = new PointF(X(0.90f), Y(0.94f));
-                    // Cut a gap around the slash (transparent in the tray, background colour in the badge)
+                    // Cut a transparent gap around the slash
                     var oldMode = g.CompositingMode;
                     g.CompositingMode = CompositingMode.SourceCopy;
-                    using (var gap = new Pen(gapColor, stroke * gapWidth))
+                    using (var gap = new Pen(Color.Transparent, stroke * 1.8f))
                     {
                         gap.StartCap = gap.EndCap = LineCap.Round;
                         g.DrawLine(gap, a, b);

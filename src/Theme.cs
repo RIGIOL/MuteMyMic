@@ -61,7 +61,6 @@ namespace MuteMyMic
     {
         public static readonly Color Sage = Palette.Sage;
         public static readonly Color SageInk = Palette.SageInk;
-        public static readonly Color Signal = Palette.Signal;
 
         // Window colours of the current palette (Refresh); light until then.
         public static Color Bg = Palette.Light.Bg;

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -149,8 +148,6 @@ namespace MuteMyMic
             public override Color CheckBackground { get { return Theme.Bg; } }
             public override Color CheckSelectedBackground { get { return Theme.Soft; } }
             public override Color CheckPressedBackground { get { return Theme.Soft; } }
-            public override Color SeparatorDark { get { return Theme.Faint; } }
-            public override Color SeparatorLight { get { return Theme.Bg; } }
         }
     }
 }

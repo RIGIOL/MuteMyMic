@@ -28,8 +28,8 @@ namespace MuteMyMic
         /// <summary>UI thread: the app's mute state changed (by a command or outside the app).</summary>
         public event Action<bool> StateChanged;
 
-        /// <summary>UI thread: a user command finished (action, result, muted afterwards, error text).</summary>
-        public event Action<MicAction, CommandResult, bool, string> CommandCompleted;
+        /// <summary>UI thread: a user command finished (result, muted afterwards, error text).</summary>
+        public event Action<CommandResult, bool, string> CommandCompleted;
 
         const int SafetyCheckMs = 10000;
 
@@ -45,13 +45,18 @@ namespace MuteMyMic
         bool mutedByLock;           // the lock screen muted, so unlocking may switch back on
         int allCount;               // microphones seen by the last ReadHandled, excluded ones included
         DateTime autostartUntil;    // started with Windows: mics that show up late are switched on too
-        string lastResyncError;     // the same failure every 10 s is logged once, not every time
-        int lastResyncErrorCount;
+        bool reassertPending;       // the mute could not be re-applied after sleep yet: try again at every pass
+        bool unlockPending;         // the same for switching back on after the lock screen
+        string lastError;           // the same failure every 10 s is logged once, not every time
+        int lastErrorCount;
         HashSet<string> excluded;
         Dictionary<string, bool> lastSeen = new Dictionary<string, bool>(); // handled mics after our last action
 
         // Set while a piece of work runs (any thread may read it): a hung driver shows up here.
         long busySinceTicks;
+
+        // Set when the app gave up on this (hung) worker: if the driver ever lets go, it must not touch a mic again.
+        volatile bool abandoned;
 
         public AudioService(IEnumerable<string> excludedIds)
         {
@@ -69,13 +74,15 @@ namespace MuteMyMic
         {
             Enqueue(() =>
             {
+                // Set before the first read: if the audio service is not up yet, that read throws, and the
+                // re-checks must still switch the mics on once it is.
+                if (autostarted) autostartUntil = DateTime.MaxValue;
                 Dictionary<string, bool> handled = ReadHandled();
                 if (autostarted)
                 {
                     SetAll(handled, false);
                     muted = false;
-                    // USB and Bluetooth mics may appear a little later; they must come up on as well.
-                    autostartUntil = DateTime.UtcNow.AddSeconds(60);
+                    StartGracePeriod();
                 }
                 else
                 {
@@ -91,9 +98,15 @@ namespace MuteMyMic
             });
         }
 
+        // USB and Bluetooth mics may appear a little after the sign-in; they must come up on as well.
+        void StartGracePeriod()
+        {
+            autostartUntil = DateTime.UtcNow.AddSeconds(60);
+        }
+
         /// <summary>Hotkey / tray click / command line. The toggle is decided here, in order,
         /// so two quick presses always mean "off, then on".</summary>
-        public void Do(MicAction action, bool fromUser)
+        public void Do(MicAction action)
         {
             Enqueue(() =>
             {
@@ -105,7 +118,7 @@ namespace MuteMyMic
                     case MicAction.Unmute: target = false; break;
                     default: Log.Write("Unknown action " + action); return;
                 }
-                if (fromUser) mutedByLock = false;   // the user took over
+                mutedByLock = unlockPending = false;   // the user took over
                 CommandResult result;
                 string error = null;
                 try
@@ -128,16 +141,19 @@ namespace MuteMyMic
                         result = CommandResult.Failed;
                         muted = AllMuted(handled);
                         lastSeen = handled;
+                        Log.Write(action + ": a microphone did not accept the change");
                     }
                 }
                 catch (Exception ex)
                 {
+                    LogError(ex);
                     ResetEndpoints();
                     result = CommandResult.Failed;
                     error = ex.Message;
                 }
                 PostState();
-                if (fromUser) Post(() => { var h = CommandCompleted; if (h != null) h(action, result, muted, error); });
+                bool now = muted;   // as it is after this command, not when the UI gets round to it
+                Post(() => { var h = CommandCompleted; if (h != null) h(result, now, error); });
             });
         }
 
@@ -146,15 +162,16 @@ namespace MuteMyMic
         {
             Enqueue(() =>
             {
+                unlockPending = false;
                 if (!muted)
                 {
+                    // Set first: a mic that cannot be muted right now is muted by the next re-checks,
+                    // and unlocking switches everything back on, however far this got.
+                    muted = mutedByLock = true;
                     Dictionary<string, bool> handled = ReadHandled();
-                    if (handled.Count > 0 && SetAll(handled, true))
-                    {
-                        muted = true;
-                        mutedByLock = true;
-                        lastSeen = handled;
-                    }
+                    if (handled.Count == 0) muted = mutedByLock = false;   // nothing to mute
+                    else if (!SetAll(handled, true)) Log.Write("Lock screen: a microphone could not be muted; will retry");
+                    lastSeen = handled;
                 }
                 PostState();
             });
@@ -164,18 +181,7 @@ namespace MuteMyMic
         /// Queued, so it always runs after a MuteForLock that was still waiting.</summary>
         public void UnmuteAfterLock()
         {
-            Enqueue(() =>
-            {
-                if (mutedByLock && muted)
-                {
-                    Dictionary<string, bool> handled = ReadHandled();
-                    SetAll(handled, false);
-                    muted = handled.Count > 0 && AllMuted(handled);
-                    lastSeen = handled;
-                }
-                mutedByLock = false;
-                PostState();
-            });
+            Enqueue(UnlockNow);
         }
 
         /// <summary>The user changed which microphones are handled.</summary>
@@ -193,8 +199,8 @@ namespace MuteMyMic
                         foreach (var kv in all)
                         {
                             bool wasHandled = !excluded.Contains(kv.Key), isHandled = !next.Contains(kv.Key);
-                            if (wasHandled && !isHandled && kv.Value) endpoints.SetMute(kv.Key, false);
-                            if (!wasHandled && isHandled && !kv.Value) endpoints.SetMute(kv.Key, true);
+                            if (wasHandled && !isHandled && kv.Value) Switch(kv.Key, false);
+                            if (!wasHandled && isHandled && !kv.Value) Switch(kv.Key, true);
                         }
                     }
                 }
@@ -204,12 +210,25 @@ namespace MuteMyMic
                     excluded = next;
                 }
                 lastSeen = ReadHandled();
+                // Every mic is an exception now, so all of them are on: "muted" would be a lie.
+                if (lastSeen.Count == 0 && allCount > 0) muted = false;
                 PostState();
             });
         }
 
+        /// <summary>After unlocking: read everything fresh and mute what should be muted but is not. Unlike
+        /// Reassert, a mic that is already muted is not touched, so it is never live even for a moment.</summary>
+        public void Recheck()
+        {
+            Enqueue(() =>
+            {
+                ResetEndpoints();
+                Resync();
+            });
+        }
+
         /// <summary>
-        /// After sleep or unlock: drop every cached audio object (drivers often rebuild the device on
+        /// After sleep: drop every cached audio object (drivers often rebuild the device on
         /// wake, and the old object keeps reporting the old state), read everything fresh and push the
         /// app's state to the hardware again. A mic that Windows still shows as muted is switched off and
         /// on again, because some drivers come back from sleep live while Windows keeps "muted".
@@ -250,6 +269,7 @@ namespace MuteMyMic
         /// <summary>Gives up on a hung worker without waiting for it (its thread is a background thread).</summary>
         public void Abandon()
         {
+            abandoned = true;
             try { queue.CompleteAdding(); } catch (ObjectDisposedException) { }
         }
 
@@ -261,16 +281,31 @@ namespace MuteMyMic
 
         // ================================================================ worker thread
 
+        void UnlockNow()
+        {
+            if (mutedByLock && muted)
+            {
+                unlockPending = true;   // cleared below: if the audio service is not back yet, the read throws
+                Dictionary<string, bool> handled = ReadHandled();
+                SetAll(handled, false);
+                muted = handled.Count > 0 && AllMuted(handled);
+                lastSeen = handled;
+            }
+            unlockPending = mutedByLock = false;
+            PostState();
+        }
+
         void ReassertNow()
         {
+            reassertPending = true;    // cleared at the end: if the audio service is not back yet, this throws
             ResetEndpoints();
             Dictionary<string, bool> handled = ReadHandled();
             if (muted)
             {
                 foreach (var id in new List<string>(handled.Keys))
                 {
-                    if (handled[id]) endpoints.SetMute(id, false);
-                    if (endpoints.SetMute(id, true))
+                    if (handled[id]) Switch(id, false);
+                    if (Switch(id, true))
                     {
                         handled[id] = true;
                     }
@@ -287,6 +322,7 @@ namespace MuteMyMic
             {
                 muted = true;
             }
+            reassertPending = false;
             lastSeen = handled;
             PostState();
         }
@@ -301,16 +337,18 @@ namespace MuteMyMic
                 bool got;
                 try { got = queue.TryTake(out work, SafetyCheckMs); }
                 catch (InvalidOperationException) { break; }     // CompleteAdding was called
-                if (!got && queue.IsAddingCompleted) break;
+                if (abandoned || (!got && queue.IsAddingCompleted)) break;
                 // A long gap since the last pass means the computer was asleep (modern standby does not
                 // always announce it): re-apply the state from scratch first. Checked before any work,
                 // because a waking driver often queues a notification before the timeout comes round.
                 DateTime now = DateTime.UtcNow;
                 bool slept = (now - lastCheck).TotalMilliseconds > SafetyCheckMs * 4;
                 lastCheck = now;
-                if (slept) RunTimed(ReassertNow);
+                bool reassert = slept || reassertPending, unlock = unlockPending;
+                if (reassert) RunTimed(ReassertNow);
+                if (unlock) RunTimed(UnlockNow);
                 if (got) RunTimed(work);
-                else if (!slept) RunTimed(Resync);   // nothing queued: the regular safety re-check
+                else if (!reassert && !unlock) RunTimed(Resync);   // nothing queued: the regular safety re-check
             }
             ResetEndpoints();
         }
@@ -329,13 +367,28 @@ namespace MuteMyMic
             catch (Exception ex)
             {
                 // Never let one failure kill the audio thread: rebuild and carry on.
-                Log.Write(ex);
+                LogError(ex);
                 ResetEndpoints();
             }
             finally
             {
                 Interlocked.Exchange(ref busySinceTicks, 0);
             }
+        }
+
+        // While the audio service is down the same failure repeats every 10 s: log the first occurrence
+        // in full and then only a count, to keep the useful first error in the log.
+        void LogError(Exception ex)
+        {
+            if (ex.Message == lastError)
+            {
+                if (++lastErrorCount % 60 == 0)
+                    Log.Write("Same audio error repeated " + lastErrorCount + " times: " + ex.Message);
+                return;
+            }
+            lastError = ex.Message;
+            lastErrorCount = 1;
+            Log.Write(ex);
         }
 
         void Enqueue(Action work)
@@ -372,7 +425,7 @@ namespace MuteMyMic
 
         void PostState()
         {
-            if (!muted) mutedByLock = false;   // switched on by anyone: nothing left for the unlock to undo
+            if (!muted) mutedByLock = false;     // switched on by anyone: nothing left for the unlock to undo
             if (postedOnce && postedMuted == muted) return;
             postedOnce = true;
             postedMuted = muted;
@@ -395,26 +448,14 @@ namespace MuteMyMic
             try { handled = ReadHandled(); }
             catch (Exception ex)
             {
-                // Audio service stopped / driver failed: this repeats every 10 s, so log the first
-                // occurrence in full and then only a count, to keep the useful first error in the log.
-                if (ex.Message == lastResyncError)
-                {
-                    if (++lastResyncErrorCount % 60 == 0)
-                        Log.Write("Same audio error repeated " + lastResyncErrorCount + " times: " + ex.Message);
-                }
-                else
-                {
-                    lastResyncError = ex.Message;
-                    lastResyncErrorCount = 1;
-                    Log.Write(ex);
-                }
+                LogError(ex);       // audio service stopped / driver failed
                 ResetEndpoints();   // rebuild next time
                 return;
             }
-            if (lastResyncError != null)
+            if (lastError != null)
             {
-                if (lastResyncErrorCount > 1) Log.Write("Audio works again after " + lastResyncErrorCount + " failed checks");
-                lastResyncError = null;
+                if (lastErrorCount > 1) Log.Write("Audio works again after " + lastErrorCount + " failures");
+                lastError = null;
             }
 
             if (muted)
@@ -434,7 +475,7 @@ namespace MuteMyMic
                 }
                 // Anything else that is on was plugged in (or reconnected) after muting: mute it.
                 foreach (var kv in new List<KeyValuePair<string, bool>>(handled))
-                    if (!kv.Value && endpoints.SetMute(kv.Key, true)) handled[kv.Key] = true;
+                    if (!kv.Value && Switch(kv.Key, true)) handled[kv.Key] = true;
             }
             else
             {
@@ -442,8 +483,9 @@ namespace MuteMyMic
                 // session (no clean shutdown). The rule "started with Windows = mics on" covers it too.
                 if (DateTime.UtcNow < autostartUntil)
                     foreach (var kv in new List<KeyValuePair<string, bool>>(handled))
-                        if (kv.Value && !lastSeen.ContainsKey(kv.Key) && endpoints.SetMute(kv.Key, false))
+                        if (kv.Value && !lastSeen.ContainsKey(kv.Key) && Switch(kv.Key, false))
                             handled[kv.Key] = false;
+                if (autostartUntil == DateTime.MaxValue) StartGracePeriod();   // first successful read since the start
                 if (handled.Count > 0 && AllMuted(handled))
                     muted = true;   // every mic was muted outside the app
             }
@@ -475,10 +517,17 @@ namespace MuteMyMic
             foreach (var id in new List<string>(handled.Keys))
             {
                 if (handled[id] == mute) continue;
-                if (endpoints.SetMute(id, mute)) handled[id] = mute;
+                if (Switch(id, mute)) handled[id] = mute;
                 else allOk = false;
             }
             return allOk;
+        }
+
+        // The only place that switches a mic. A worker the app has given up on may still be in the middle
+        // of an old command when its driver wakes up; the new worker owns the microphones by then.
+        bool Switch(string id, bool mute)
+        {
+            return !abandoned && endpoints.SetMute(id, mute);
         }
 
         static bool AllMuted(Dictionary<string, bool> states)
@@ -574,7 +623,7 @@ namespace MuteMyMic
                         Entry e;
                         if (!entries.TryGetValue(id, out e))
                         {
-                            e = Open(device, id);
+                            e = Open(device);
                             if (e == null) continue;
                             entries[id] = e;
                         }
@@ -587,7 +636,7 @@ namespace MuteMyMic
                         else
                         {
                             // Device went away between the listing and this call.
-                            Close(id, e);
+                            Close(e);
                             entries.Remove(id);
                             present.Remove(id);
                             goneIds[id] = 0;
@@ -607,7 +656,7 @@ namespace MuteMyMic
             foreach (var id in new List<string>(entries.Keys))
             {
                 if (present.Contains(id)) continue;
-                Close(id, entries[id]);
+                Close(entries[id]);
                 entries.Remove(id);
                 goneIds[id] = 0;
             }
@@ -624,18 +673,13 @@ namespace MuteMyMic
 
         public bool SetMute(string id, bool mute)
         {
-            return SetMute(id, mute, OwnContext);
-        }
-
-        /// <summary>context = OwnContext for the app's own changes (their notifications are ignored).</summary>
-        public bool SetMute(string id, bool mute, Guid context)
-        {
             Entry e;
+            Guid context = OwnContext;   // notifications about the app's own changes are ignored
             if (!entries.TryGetValue(id, out e)) return false;
             return e.Volume.SetMute(mute, ref context) >= 0; // S_OK or S_FALSE (already in that state)
         }
 
-        Entry Open(IMMDevice device, string id)
+        Entry Open(IMMDevice device)
         {
             Guid iid = IID_IAudioEndpointVolume;
             object o;
@@ -649,7 +693,7 @@ namespace MuteMyMic
             return e;
         }
 
-        static void Close(string id, Entry e)
+        static void Close(Entry e)
         {
             try { if (e.Callback != null) e.Volume.UnregisterControlChangeNotify(e.Callback); } catch { }
             Release(e.Volume);
@@ -657,7 +701,7 @@ namespace MuteMyMic
 
         public void Dispose()
         {
-            foreach (var kv in entries) Close(kv.Key, kv.Value);
+            foreach (Entry e in entries.Values) Close(e);
             entries.Clear();
             if (enumerator != null)
             {
